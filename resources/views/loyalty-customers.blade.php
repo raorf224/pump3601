@@ -27,6 +27,7 @@
                             <th>Name</th>
                             <th>Phone</th>
                             <th>Email</th>
+                            <th>Company</th>
                             <th>Device ID</th>
                             <th>Type</th>
                             <th>Referral number</th>
@@ -36,7 +37,7 @@
                         </tr>
                     </thead>
                     <tbody id="customersTableBody">
-                        <tr><td colspan="12" class="text-center text-muted">Loading customers...</td></tr>
+                        <tr><td colspan="13" class="text-center text-muted">Loading customers...</td></tr>
                     </tbody>
                 </table>
             </div>
@@ -75,6 +76,11 @@
                             <label for="customerEmail" class="form-label">Email</label>
                             <input id="customerEmail" name="email" type="email" maxlength="191"
                                 class="form-control" required>
+                        </div>
+                        <div class="col-md-6 mb-3">
+                            <label for="customerCompany" class="form-label">Company</label>
+                            <input id="customerCompany" name="company" type="text" maxlength="45"
+                                class="form-control">
                         </div>
                         <div id="customerPasswordGroup" class="col-md-6 mb-3">
                             <label for="customerPassword" class="form-label">Password</label>
@@ -168,6 +174,7 @@
         customerForm.elements.name.value = customer.name;
         customerForm.elements.phone.value = customer.phone;
         customerForm.elements.email.value = customer.email;
+        customerForm.elements.company.value = customer.company || '';
         customerForm.elements.device_id.value = customer.device_id;
         customerForm.elements.type.value = customer.type;
         customerForm.elements.referral_number.value = customer.referral_number || '';
@@ -218,7 +225,7 @@
             if (!result.data.length) {
                 const row = document.createElement('tr');
                 const cell = appendCustomerCell(row, 'No loyalty customers found.');
-                cell.colSpan = 12;
+                cell.colSpan = 13;
                 cell.className = 'text-center text-muted';
                 customersTableBody.appendChild(row);
                 return;
@@ -244,6 +251,7 @@
                 appendCustomerCell(row, customer.name);
                 appendCustomerCell(row, customer.phone);
                 appendCustomerCell(row, customer.email);
+                appendCustomerCell(row, customer.company || '—');
                 appendCustomerCell(row, customer.device_id);
                 appendCustomerCell(row, customer.type.charAt(0).toUpperCase() + customer.type.slice(1));
                 appendCustomerCell(row, customer.referral_number || '—');
@@ -315,7 +323,7 @@
             customersTableBody.replaceChildren();
             const row = document.createElement('tr');
             const cell = appendCustomerCell(row, error.message);
-            cell.colSpan = 12;
+            cell.colSpan = 13;
             cell.className = 'text-center text-danger';
             customersTableBody.appendChild(row);
         }

@@ -188,6 +188,7 @@ class LoyaltyController extends Controller
                 'name',
                 'phone',
                 'email',
+                'company',
                 'device_id',
                 'type',
                 'referral_number',
@@ -395,6 +396,7 @@ class LoyaltyController extends Controller
                 'max:191',
                 Rule::unique('loyalty_customers', 'email')->ignore($id),
             ],
+            'company' => ['nullable', 'string', 'max:45'],
             'device_id' => [
                 'required',
                 'string',
@@ -405,12 +407,14 @@ class LoyaltyController extends Controller
             'referral_number' => ['nullable', 'string', 'max:100'],
             'status' => ['required', 'in:active,inactive'],
         ]);
+        $this->assertDeviceIdIsAvailable($validated['device_id'], $id);
 
         $customer->update([
             'player_id' => $validated['player_id'],
             'name' => $validated['name'],
             'phone' => $validated['phone'],
             'email' => $validated['email'],
+            'company' => $validated['company'] ?? null,
             'device_id' => $validated['device_id'],
             'type' => $validated['type'],
             'referral_number' => $validated['type'] === 'referral'
@@ -611,6 +615,7 @@ class LoyaltyController extends Controller
         $validated = $request->validate([
             'identifier' => ['required', 'string', 'max:191'],
             'password' => ['required', 'string'],
+            'device_id' => ['required', 'string', 'max:191'],
             'device_name' => ['nullable', 'string', 'max:100'],
         ]);
 
@@ -621,10 +626,14 @@ class LoyaltyController extends Controller
             })
             ->first();
 
-        if (!$customer || !Hash::check($validated['password'], $customer->password)) {
+        if (
+            !$customer
+            || !Hash::check($validated['password'], $customer->password)
+            || !hash_equals((string) $customer->device_id, $validated['device_id'])
+        ) {
             return response()->json([
                 'success' => false,
-                'message' => 'Invalid phone/email or password.',
+                'message' => 'Invalid phone/email, password, or device ID.',
             ], 401);
         }
 
@@ -846,6 +855,7 @@ class LoyaltyController extends Controller
             'name' => ['required', 'string', 'max:150'],
             'phone' => ['required', 'string', 'max:30', 'unique:loyalty_customers,phone'],
             'email' => ['required', 'email', 'max:191', 'unique:loyalty_customers,email'],
+            'company' => ['nullable', 'string', 'max:45'],
             'password' => ['required', 'string', 'min:6', 'max:255'],
             'device_id' => ['required', 'string', 'max:191', 'unique:loyalty_customers,device_id'],
             'type' => ['required', 'in:new,referral'],
@@ -857,12 +867,15 @@ class LoyaltyController extends Controller
     private function createCustomerRecord(array $validated): JsonResponse
     {
         $customerId = DB::transaction(function () use ($validated) {
+                $this->assertDeviceIdIsAvailable($validated['device_id']);
+
                 $now = now();
                 $customerId = DB::table('loyalty_customers')->insertGetId([
                     'player_id' => $validated['player_id'],
                     'name' => $validated['name'],
                     'phone' => $validated['phone'],
                     'email' => $validated['email'],
+                    'company' => $validated['company'] ?? null,
                     'password' => Hash::make($validated['password']),
                     'device_id' => $validated['device_id'],
                     'type' => $validated['type'],
@@ -922,6 +935,7 @@ class LoyaltyController extends Controller
                 'name',
                 'phone',
                 'email',
+                'company',
                 'device_id',
                 'type',
                 'referral_number',
@@ -929,6 +943,21 @@ class LoyaltyController extends Controller
                 'created_at',
                 'updated_at',
             ]);
+    }
+
+    private function assertDeviceIdIsAvailable(string $deviceId, ?int $ignoreCustomerId = null): void
+    {
+        $query = DB::table('loyalty_customers')->where('device_id', $deviceId);
+
+        if ($ignoreCustomerId !== null) {
+            $query->where('id', '!=', $ignoreCustomerId);
+        }
+
+        if ($query->exists()) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'device_id' => ['This device ID is already registered.'],
+            ]);
+        }
     }
 
     private function authorizeLoyaltyPermission(
