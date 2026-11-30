@@ -62,27 +62,27 @@ Route::prefix('overview')->group(function () {
 
 Route::get('/loyalty/coupons', [LoyaltyController::class, 'coupons']);
 Route::post('/loyalty/coupons', [LoyaltyController::class, 'storeCoupon']);
-Route::put('/loyalty/coupons/{id}', [LoyaltyController::class, 'updateCoupon']);
-Route::patch('/loyalty/coupons/{id}/status', [LoyaltyController::class, 'updateCouponStatus']);
+Route::put('/loyalty/coupons/{id}', [LoyaltyController::class, 'updateCoupon'])->whereNumber('id');
+Route::patch('/loyalty/coupons/{id}/status', [LoyaltyController::class, 'updateCouponStatus'])->whereNumber('id');
 Route::middleware('web')->group(function () {
     Route::get('/loyalty/coupons/assign/page', [LoyaltyController::class, 'couponAssignmentPage']);
     Route::get('/loyalty/coupons/assign/options', [LoyaltyController::class, 'couponAssignmentOptions']);
     Route::post('/loyalty/coupons/assign', [LoyaltyController::class, 'assignSpecificCoupons']);
     Route::post('/loyalty/coupons/assignments', [LoyaltyController::class, 'specificCouponAssignments']);
 });
-Route::post('/loyalty/customers/{customerId}/coupons/assign', [LoyaltyController::class, 'assignSpecificCoupon']);
+Route::post('/loyalty/customers/{customerId}/coupons/assign', [LoyaltyController::class, 'assignSpecificCoupon'])->whereNumber('customerId');
 Route::get('/loyalty/customers', [LoyaltyController::class, 'customers']);
 Route::post('/loyalty/customers', [LoyaltyController::class, 'storeCustomer']);
 Route::get('/loyalty/customers/page', [LoyaltyController::class, 'customerPage']);
-Route::get('/loyalty/customers/{id}', [LoyaltyController::class, 'customer']);
-Route::put('/loyalty/customers/{id}', [LoyaltyController::class, 'updateCustomer']);
-Route::patch('/loyalty/customers/{id}/status', [LoyaltyController::class, 'updateCustomerStatus']);
+Route::get('/loyalty/customers/{id}', [LoyaltyController::class, 'customer'])->whereNumber('id');
+Route::put('/loyalty/customers/{id}', [LoyaltyController::class, 'updateCustomer'])->whereNumber('id');
+Route::patch('/loyalty/customers/{id}/status', [LoyaltyController::class, 'updateCustomerStatus'])->whereNumber('id');
 Route::post('/loyalty/customers/register', [LoyaltyController::class, 'registerCustomer']);
 Route::post('/loyalty/customers/login', [LoyaltyController::class, 'loginCustomer']);
 Route::post('/loyalty/customers/logout', [LoyaltyController::class, 'logoutCustomer']);
-Route::post('/loyalty/customers/{id}/details', [LoyaltyController::class, 'customerDetailsForApp']);
-Route::get('/loyalty/customers/{id}/coupons', [LoyaltyController::class, 'customerCouponsForApp']);
-Route::put('/loyalty/customers/{id}/password', [LoyaltyController::class, 'changeCustomerPassword']);
+Route::post('/loyalty/customers/{id}/details', [LoyaltyController::class, 'customerDetailsForApp'])->whereNumber('id');
+Route::get('/loyalty/customers/{id}/coupons', [LoyaltyController::class, 'customerCouponsForApp'])->whereNumber('id');
+Route::put('/loyalty/customers/{id}/password', [LoyaltyController::class, 'changeCustomerPassword'])->whereNumber('id');
 Route::post('/loyalty/lubes', [LoyaltyController::class, 'storeLubeSaleWithCoupon']);
 
 Route::middleware('auth')->group(function () {

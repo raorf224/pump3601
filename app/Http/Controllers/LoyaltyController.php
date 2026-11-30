@@ -116,8 +116,9 @@ class LoyaltyController extends Controller
         ], 201);
     }
 
-    public function updateCoupon(Request $request, int $id): JsonResponse
+    public function updateCoupon(Request $request, string $id): JsonResponse
     {
+        $id = (int) $id;
         $this->authorizeLoyaltyPermission($request, 'update');
 
         $validated = $request->validate([
@@ -156,8 +157,9 @@ class LoyaltyController extends Controller
         return response()->json(['message' => 'Coupon updated successfully.']);
     }
 
-    public function updateCouponStatus(Request $request, int $id): JsonResponse
+    public function updateCouponStatus(Request $request, string $id): JsonResponse
     {
+        $id = (int) $id;
         $this->authorizeLoyaltyPermission($request, 'update');
 
         $validated = $request->validate([
@@ -203,8 +205,9 @@ class LoyaltyController extends Controller
         ]);
     }
 
-    public function customer(Request $request, int $id): JsonResponse
+    public function customer(Request $request, string $id): JsonResponse
     {
+        $id = (int) $id;
         if ($this->authenticatedLoyaltyCustomerId($request) === $id) {
             $customer = $this->customerDetailsQuery()
                 ->where('id', $id)
@@ -364,8 +367,9 @@ class LoyaltyController extends Controller
         });
     }
 
-    public function updateCustomer(Request $request, int $id): JsonResponse
+    public function updateCustomer(Request $request, string $id): JsonResponse
     {
+        $id = (int) $id;
         $this->authorizeLoyaltyPermission($request, 'update', 'loyalty_customers');
 
         $customer = DB::table('loyalty_customers')->where('id', $id);
@@ -419,8 +423,9 @@ class LoyaltyController extends Controller
         return response()->json(['message' => 'Loyalty customer updated successfully.']);
     }
 
-    public function updateCustomerStatus(Request $request, int $id): JsonResponse
+    public function updateCustomerStatus(Request $request, string $id): JsonResponse
     {
+        $id = (int) $id;
         $this->authorizeLoyaltyPermission($request, 'update', 'loyalty_customers');
 
         $validated = $request->validate([
@@ -438,8 +443,9 @@ class LoyaltyController extends Controller
         return response()->json(['message' => 'Customer status updated successfully.']);
     }
 
-    public function assignSpecificCoupon(Request $request, int $customerId): JsonResponse
+    public function assignSpecificCoupon(Request $request, string $customerId): JsonResponse
     {
+        $customerId = (int) $customerId;
         $request->merge([
             'customer_ids' => [$customerId],
             'coupon_ids' => [$request->input('coupon_id')],
@@ -658,8 +664,9 @@ class LoyaltyController extends Controller
         ]);
     }
 
-    public function customerDetailsForApp(Request $request, int $id): JsonResponse
+    public function customerDetailsForApp(Request $request, string $id): JsonResponse
     {
+        $id = (int) $id;
         $customer = DB::table('loyalty_customers')
             ->where('id', $id)
             ->first();
@@ -670,6 +677,10 @@ class LoyaltyController extends Controller
         if ($sessionCustomerId === $id) {
             abort_unless($customer->status === 'active', 401, 'Customer session is no longer valid.');
         } else {
+            if ($request->bearerToken()) {
+                abort(401, 'Invalid or expired customer access token.');
+            }
+
             $validated = $request->validate([
                 'password' => ['required', 'string'],
             ]);
@@ -686,8 +697,9 @@ class LoyaltyController extends Controller
         return response()->json(['data' => $customer]);
     }
 
-    public function customerCouponsForApp(Request $request, int $id): JsonResponse
+    public function customerCouponsForApp(Request $request, string $id): JsonResponse
     {
+        $id = (int) $id;
         abort_unless(
             $this->authenticatedLoyaltyCustomerId($request) === $id,
             401,
@@ -798,8 +810,9 @@ class LoyaltyController extends Controller
             ->delete();
     }
 
-    public function changeCustomerPassword(Request $request, int $id): JsonResponse
+    public function changeCustomerPassword(Request $request, string $id): JsonResponse
     {
+        $id = (int) $id;
         $validated = $request->validate([
             'current_password' => ['required', 'string'],
             'password' => ['required', 'string', 'min:6', 'max:255', 'confirmed'],
