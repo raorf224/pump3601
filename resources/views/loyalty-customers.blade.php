@@ -56,7 +56,8 @@
                 </div>
                 <div class="modal-body">
                     <div id="customerFormMessage" class="alert d-none" role="alert"></div>
-                    <div class="row">
+                    <div id="customerRegistrationFields">
+                      <div class="row">
                         <div class="col-md-6 mb-3">
                             <label for="customerPlayerId" class="form-label">Player ID</label>
                             <input id="customerPlayerId" name="player_id" type="text" maxlength="191"
@@ -111,8 +112,21 @@
                                 <option value="inactive">Inactive</option>
                             </select>
                         </div>
+                      </div>
+                      <div class="small text-muted">Password is stored securely as a one-way hash.</div>
                     </div>
-                    <div class="small text-muted">Password is stored securely as a one-way hash.</div>
+                    <div id="customerOtpGroup" class="d-none">
+                        <p id="customerOtpInstructions" class="text-muted"></p>
+                        <div class="mb-3">
+                            <label for="customerOtp" class="form-label">4-digit email OTP</label>
+                            <input id="customerOtp" name="otp" type="text" inputmode="numeric"
+                                pattern="[0-9]{4}" maxlength="4" autocomplete="one-time-code"
+                                class="form-control" disabled>
+                        </div>
+                        <button id="resendCustomerOtpButton" type="button" class="btn btn-link px-0">
+                            Resend OTP
+                        </button>
+                    </div>
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
@@ -133,7 +147,12 @@
     const customerModal = document.getElementById('createCustomerModal');
     const customerForm = document.getElementById('customerForm');
     const customerFormMessage = document.getElementById('customerFormMessage');
+    const customerRegistrationFields = document.getElementById('customerRegistrationFields');
+    const customerOtpGroup = document.getElementById('customerOtpGroup');
+    const customerOtpInput = document.getElementById('customerOtp');
+    const resendCustomerOtpButton = document.getElementById('resendCustomerOtpButton');
     let canUpdateCustomers = false;
+    let pendingCustomerEmail = null;
 
     function appendCustomerCell(row, text) {
         const cell = document.createElement('td');
@@ -151,6 +170,15 @@
         customerForm.reset();
         customerFormMessage.className = 'alert d-none';
         delete customerForm.dataset.customerId;
+        delete customerForm.dataset.mode;
+        pendingCustomerEmail = null;
+        customerRegistrationFields.classList.remove('d-none');
+        customerRegistrationFields.querySelectorAll('input, select').forEach(input => {
+            input.disabled = false;
+        });
+        customerOtpGroup.classList.add('d-none');
+        customerOtpInput.disabled = true;
+        customerOtpInput.required = false;
 
         const passwordInput = document.getElementById('customerPassword');
         const passwordGroup = document.getElementById('customerPasswordGroup');
@@ -342,27 +370,73 @@
         customerForm.reset();
         customerFormMessage.className = 'alert d-none';
         document.getElementById('referralNumberGroup').classList.add('d-none');
+        customerRegistrationFields.classList.remove('d-none');
+        customerRegistrationFields.querySelectorAll('input, select').forEach(input => {
+            input.disabled = false;
+        });
+        customerOtpGroup.classList.add('d-none');
+        customerOtpInput.disabled = true;
+        customerOtpInput.required = false;
+        pendingCustomerEmail = null;
+        delete customerForm.dataset.mode;
     });
 
-    customerForm.addEventListener('submit', async event => {
-        event.preventDefault();
-        const submitButton = document.getElementById('saveCustomerButton');
-        const data = Object.fromEntries(new FormData(customerForm).entries());
-        const customerId = customerForm.dataset.customerId;
-        submitButton.disabled = true;
-        customerFormMessage.className = 'alert d-none';
+    resendCustomerOtpButton.addEventListener('click', async () => {
+        if (!pendingCustomerEmail) {
+            return;
+        }
 
+        resendCustomerOtpButton.disabled = true;
+        customerFormMessage.className = 'alert d-none';
         try {
-            const response = await fetch(
-                customerId ? `${customersApiUrl}/${customerId}` : customersApiUrl,
-                {
-                method: customerId ? 'PUT' : 'POST',
+            const response = await fetch(`${customersApiUrl}/resend-otp`, {
+                method: 'POST',
                 headers: {
                     'Accept': 'application/json',
                     'Content-Type': 'application/json'
                 },
                 credentials: 'same-origin',
-                body: JSON.stringify(data)
+                body: JSON.stringify({ email: pendingCustomerEmail })
+            });
+            const result = await response.json();
+            if (!response.ok) {
+                throw new Error(result.message || 'Could not resend OTP.');
+            }
+
+            customerFormMessage.textContent = result.message;
+            customerFormMessage.className = 'alert alert-success';
+        } catch (error) {
+            customerFormMessage.textContent = error.message;
+            customerFormMessage.className = 'alert alert-danger';
+        } finally {
+            resendCustomerOtpButton.disabled = false;
+        }
+    });
+
+    customerForm.addEventListener('submit', async event => {
+        event.preventDefault();
+        const submitButton = document.getElementById('saveCustomerButton');
+        const isVerifyingEmail = customerForm.dataset.mode === 'verify';
+        const customerId = customerForm.dataset.customerId;
+        const data = isVerifyingEmail
+            ? { email: pendingCustomerEmail, otp: customerOtpInput.value }
+            : Object.fromEntries(new FormData(customerForm).entries());
+        submitButton.disabled = true;
+        customerFormMessage.className = 'alert d-none';
+
+        try {
+            const response = await fetch(
+                isVerifyingEmail
+                    ? `${customersApiUrl}/verify-email`
+                    : customerId ? `${customersApiUrl}/${customerId}` : customersApiUrl,
+                {
+                    method: customerId && !isVerifyingEmail ? 'PUT' : 'POST',
+                    headers: {
+                        'Accept': 'application/json',
+                        'Content-Type': 'application/json'
+                    },
+                    credentials: 'same-origin',
+                    body: JSON.stringify(data)
                 }
             );
             const result = await response.json();
@@ -373,8 +447,26 @@
                 throw new Error(firstValidationError || result.message || 'Could not save customer.');
             }
 
+            if (!customerId && !isVerifyingEmail && result.email_verification_required) {
+                pendingCustomerEmail = result.email;
+                customerForm.dataset.mode = 'verify';
+                customerRegistrationFields.classList.add('d-none');
+                customerRegistrationFields.querySelectorAll('input, select').forEach(input => {
+                    input.disabled = true;
+                });
+                customerOtpGroup.classList.remove('d-none');
+                customerOtpInput.disabled = false;
+                customerOtpInput.required = true;
+                document.getElementById('customerOtpInstructions').textContent =
+                    `An OTP was sent to ${pendingCustomerEmail}. The customer will be created after verification.`;
+                submitButton.textContent = 'Verify Email';
+                customerFormMessage.textContent = result.message;
+                customerFormMessage.className = 'alert alert-success';
+                return;
+            }
+
             bootstrap.Modal.getOrCreateInstance(customerModal).hide();
-            showCustomerMessage(result.message, 'success');
+            showCustomerMessage(result.message || 'Customer email verified and account created.', 'success');
             await loadCustomers();
         } catch (error) {
             customerFormMessage.textContent = error.message;

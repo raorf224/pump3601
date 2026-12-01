@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Mail\LoyaltyCustomerEmailOtp;
+use App\Models\User;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
@@ -49,6 +50,7 @@ class LoyaltyReferralCodeTest extends TestCase
             $table->char('otp', 4);
             $table->boolean('is_used')->default(false);
             $table->boolean('is_expired')->default(false);
+            $table->longText('registration_data')->nullable();
             $table->timestamps();
         });
 
@@ -90,6 +92,9 @@ class LoyaltyReferralCodeTest extends TestCase
 
     protected function tearDown(): void
     {
+        Schema::dropIfExists('role_has_permissions');
+        Schema::dropIfExists('permissions');
+        Schema::dropIfExists('roles');
         Schema::dropIfExists('loyalty_customer_coupons');
         Schema::dropIfExists('coupons');
         Schema::dropIfExists('loyalty_customer_referral_code_usage_logs');
@@ -155,8 +160,7 @@ class LoyaltyReferralCodeTest extends TestCase
             'referral_number' => $referralNumber,
         ];
 
-        $this->postJson('/api/loyalty/customers/register', $registrationPayload)
-            ->assertCreated();
+        $this->registerAndVerifyCustomer($registrationPayload);
         $this->assertDatabaseHas('loyalty_customer_referral_codes', [
             'customer_id' => $customerId,
             'referral_number' => $referralNumber,
@@ -175,8 +179,7 @@ class LoyaltyReferralCodeTest extends TestCase
 
         $registrationPayload['referral_number'] = $secondReferralNumber;
 
-        $this->postJson('/api/loyalty/customers/register', $registrationPayload)
-            ->assertCreated();
+        $this->registerAndVerifyCustomer($registrationPayload);
 
         $this->assertDatabaseHas('loyalty_customer_referral_code_usage_logs', [
             'referral_code_id' => DB::table('loyalty_customer_referral_codes')
@@ -224,11 +227,11 @@ class LoyaltyReferralCodeTest extends TestCase
             'device_id' => $deviceId,
             'type' => 'new',
         ])
-            ->assertCreated()
+            ->assertAccepted()
             ->assertJsonPath('email_verification_required', true)
-            ->assertJsonPath('data.is_verified', 0);
+            ->assertJsonPath('email', $email);
 
-        $customerId = DB::table('loyalty_customers')->where('email', $email)->value('id');
+        $this->assertDatabaseMissing('loyalty_customers', ['email' => $email]);
         $oldOtp = DB::table('loyalty_customer_email_otps')
             ->where('email', $email)
             ->value('otp');
@@ -238,8 +241,7 @@ class LoyaltyReferralCodeTest extends TestCase
             'password' => $password,
             'device_id' => $deviceId,
         ])
-            ->assertForbidden()
-            ->assertJsonPath('email_verification_required', true);
+            ->assertUnauthorized();
 
         $this->postJson('/api/loyalty/customers/resend-otp', ['email' => $email])
             ->assertOk();
@@ -287,6 +289,7 @@ class LoyaltyReferralCodeTest extends TestCase
             ->assertOk()
             ->assertJsonPath('is_verified', true);
 
+        $customerId = DB::table('loyalty_customers')->where('email', $email)->value('id');
         $this->assertDatabaseHas('loyalty_customers', [
             'id' => $customerId,
             'is_verified' => true,
@@ -301,5 +304,97 @@ class LoyaltyReferralCodeTest extends TestCase
             ->assertJsonPath('success', true);
 
         Mail::assertSent(LoyaltyCustomerEmailOtp::class, 3);
+    }
+
+    public function test_dashboard_customer_creation_waits_for_email_verification(): void
+    {
+        Schema::create('roles', function (Blueprint $table) {
+            $table->increments('id');
+            $table->string('name');
+            $table->string('guard_name');
+        });
+        Schema::create('permissions', function (Blueprint $table) {
+            $table->increments('id');
+            $table->string('name');
+            $table->string('guard_name');
+        });
+        Schema::create('role_has_permissions', function (Blueprint $table) {
+            $table->unsignedInteger('role_id');
+            $table->unsignedInteger('permission_id');
+            $table->boolean('create');
+            $table->boolean('read');
+            $table->boolean('update');
+            $table->boolean('delete');
+        });
+        DB::table('roles')->insert(['id' => 1, 'name' => 'admin', 'guard_name' => 'web']);
+        DB::table('permissions')->insert([
+            'id' => 1,
+            'name' => 'loyalty_customers',
+            'guard_name' => 'web',
+        ]);
+        DB::table('role_has_permissions')->insert([
+            'role_id' => 1,
+            'permission_id' => 1,
+            'create' => true,
+            'read' => true,
+            'update' => true,
+            'delete' => false,
+        ]);
+
+        $user = new User();
+        $user->forceFill([
+            'id' => 1,
+            'email' => 'customer-admin@example.test',
+            'full_name' => 'Customer Admin',
+            'role' => 'admin',
+        ]);
+        $user->exists = true;
+        $this->actingAs($user);
+
+        $email = 'dashboard-customer@example.test';
+        $this->postJson('/api/loyalty/customers', [
+            'player_id' => 'dashboard-player',
+            'name' => 'Dashboard Customer',
+            'phone' => '03000000005',
+            'email' => $email,
+            'password' => 'secret123',
+            'device_id' => 'dashboard-device',
+            'type' => 'new',
+        ])
+            ->assertAccepted()
+            ->assertJsonPath('email_verification_required', true);
+
+        Mail::assertSent(LoyaltyCustomerEmailOtp::class, 1);
+        $this->assertDatabaseMissing('loyalty_customers', ['email' => $email]);
+        $otp = DB::table('loyalty_customer_email_otps')
+            ->where('email', $email)
+            ->where('is_expired', false)
+            ->value('otp');
+
+        $this->postJson('/api/loyalty/customers/verify-email', [
+            'email' => $email,
+            'otp' => $otp,
+        ])->assertOk();
+
+        $this->assertDatabaseHas('loyalty_customers', [
+            'email' => $email,
+            'is_verified' => true,
+        ]);
+    }
+
+    private function registerAndVerifyCustomer(array $payload): void
+    {
+        $this->postJson('/api/loyalty/customers/register', $payload)
+            ->assertAccepted();
+
+        $otp = DB::table('loyalty_customer_email_otps')
+            ->where('email', $payload['email'])
+            ->where('is_expired', false)
+            ->value('otp');
+
+        $this->postJson('/api/loyalty/customers/verify-email', [
+            'email' => $payload['email'],
+            'otp' => $otp,
+        ])->assertOk();
     }
 }
