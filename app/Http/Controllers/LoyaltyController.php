@@ -277,7 +277,7 @@ class LoyaltyController extends Controller
             'station_id' => ['required', 'integer', 'exists:stations,id'],
             'shift_id' => ['required', 'integer'],
             'doc_type' => ['required', 'in:sale'],
-            'account_id' => ['required', 'integer'],
+            'account_id' => ['nullable', 'integer'],
             'invoice_no' => ['nullable', 'string'],
             'date' => ['required', 'date'],
             'payment_status' => ['required', 'in:paid,not_paid,partial'],
@@ -325,9 +325,17 @@ class LoyaltyController extends Controller
             }
 
             $subtotal = 0.0;
+            $originalAmount = 0.0;
             foreach ($validated['lines'] as $line) {
+                $quantity = round((float) $line['qty'], 2);
+                $unitPrice = round((float) $line['unit_price'], 2);
+                $lineAmount = round($quantity * $unitPrice, 2);
+                $taxPercent = round((float) ($line['tax_percent'] ?? 0), 2);
+
                 $subtotal += (float) $line['qty'] * (float) $line['unit_price'];
+                $originalAmount += $lineAmount + round($lineAmount * $taxPercent / 100, 2);
             }
+            $originalAmount = round($originalAmount, 2);
 
             $couponValue = (float) $coupon->value;
             $discount = $coupon->coupon_type === 'percent'
@@ -376,27 +384,49 @@ class LoyaltyController extends Controller
                 abort(409, 'Coupon has already been used.');
             }
 
-            DB::table('loyalty_coupon_usage_logs')->insert([
-                'coupon_id' => $coupon->id,
-                'station_id' => $validated['station_id'],
-                'customer_id' => $validated['customer_id'],
-                'used_at' => now(),
-                'created_at' => now(),
-                'updated_at' => now(),
-            ]);
-
             $saleData = $saleResponse->getData(true);
             $saleTotal = DB::table('lube_lines')
                 ->where('document_id', $saleData['id'])
                 ->selectRaw('COALESCE(SUM(line_amount + tax_amount), 0) as total_amount')
                 ->value('total_amount');
+            $saleTotal = round((float) $saleTotal, 2);
+            $actualDiscount = round($originalAmount - $saleTotal, 2);
+            $now = now();
+
+            DB::table('loyalty_coupon_usage_logs')->insert([
+                'coupon_id' => $coupon->id,
+                'station_id' => $validated['station_id'],
+                'customer_id' => $validated['customer_id'],
+                'document_id' => $saleData['id'],
+                'original_amount' => $originalAmount,
+                'discount_amount' => $actualDiscount,
+                'paid_amount' => $saleTotal,
+                'used_at' => $now,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
 
             return response()->json(array_merge($saleData, [
                 'coupon_id' => (int) $coupon->id,
-                'discount_amount' => $discount,
-                'total_amount' => (float) $saleTotal,
+                'original_amount' => $originalAmount,
+                'discount_amount' => $actualDiscount,
+                'paid_amount' => $saleTotal,
+                'total_amount' => $saleTotal,
             ]), 201);
         });
+    }
+
+    public function payLoyaltyLubeSale(Request $request, string $id): JsonResponse
+    {
+        abort_unless(
+            DB::table('loyalty_coupon_usage_logs')
+                ->where('document_id', (int) $id)
+                ->exists(),
+            404,
+            'Loyalty coupon sale not found.'
+        );
+
+        return app(LubeController::class)->updatePaymentStatus($request, (int) $id);
     }
 
     public function updateCustomer(Request $request, string $id): JsonResponse
@@ -905,6 +935,20 @@ class LoyaltyController extends Controller
     public function customerCouponUsageHistory(Request $request, string $id): JsonResponse
     {
         $id = (int) $id;
+        $validated = $request->validate([
+            'from' => ['sometimes', 'nullable', 'date_format:Y-m-d'],
+            'to' => ['sometimes', 'nullable', 'date_format:Y-m-d'],
+        ]);
+
+        if (
+            !empty($validated['from'])
+            && !empty($validated['to'])
+            && $validated['to'] < $validated['from']
+        ) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'to' => ['The to date must be on or after the from date.'],
+            ]);
+        }
 
         abort_unless(
             $this->authenticatedLoyaltyCustomerId($request) === $id,
@@ -919,11 +963,17 @@ class LoyaltyController extends Controller
 
         abort_unless($customer, 401, 'Customer session is no longer valid.');
 
-        $history = DB::table('loyalty_coupon_usage_logs as usage')
+        $historyQuery = DB::table('loyalty_coupon_usage_logs as usage')
             ->join('coupons', 'coupons.id', '=', 'usage.coupon_id')
             ->join('stations', 'stations.id', '=', 'usage.station_id')
             ->join('loyalty_customers as customer', 'customer.id', '=', 'usage.customer_id')
             ->where('usage.customer_id', $id)
+            ->when($validated['from'] ?? null, function ($query, $from) {
+                $query->whereDate('usage.created_at', '>=', $from);
+            })
+            ->when($validated['to'] ?? null, function ($query, $to) {
+                $query->whereDate('usage.created_at', '<=', $to);
+            })
             ->select([
                 'usage.id as usage_id',
                 'usage.customer_id',
@@ -936,12 +986,16 @@ class LoyaltyController extends Controller
                 'stations.name as station_name',
                 'stations.location as station_address',
                 'stations.city as station_city',
+                'usage.original_amount',
+                'usage.discount_amount',
+                'usage.paid_amount',
                 'usage.used_at',
+                'usage.created_at',
             ])
             ->selectRaw('1 as is_used')
-            ->orderByDesc('usage.used_at')
-            ->orderByDesc('usage.id')
-            ->get();
+            ->orderByDesc('usage.created_at')
+            ->orderByDesc('usage.id');
+        $history = $historyQuery->get();
 
         return response()->json([
             'success' => true,

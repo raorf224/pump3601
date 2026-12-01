@@ -91,6 +91,8 @@ Route::get('/loyalty/customers/{id}/coupons', [LoyaltyController::class, 'custom
 Route::get('/loyalty/customers/{id}/coupon-usage-history', [LoyaltyController::class, 'customerCouponUsageHistory'])->whereNumber('id');
 Route::put('/loyalty/customers/{id}/password', [LoyaltyController::class, 'changeCustomerPassword'])->whereNumber('id');
 Route::post('/loyalty/lubes', [LoyaltyController::class, 'storeLubeSaleWithCoupon']);
+Route::put('/loyalty/lubes/{id}/payment-status', [LoyaltyController::class, 'payLoyaltyLubeSale'])
+    ->whereNumber('id');
 
 Route::middleware('auth')->group(function () {
     Route::get('/main-dashboard', [MainDashboardController::class, 'index']);

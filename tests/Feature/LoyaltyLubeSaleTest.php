@@ -1,0 +1,145 @@
+<?php
+
+namespace Tests\Feature;
+
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Tests\TestCase;
+
+class LoyaltyLubeSaleTest extends TestCase
+{
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        Schema::create('stations', function (Blueprint $table) {
+            $table->increments('id');
+        });
+        Schema::create('loyalty_customers', function (Blueprint $table) {
+            $table->increments('id');
+            $table->string('status');
+        });
+        Schema::create('coupons', function (Blueprint $table) {
+            $table->increments('id');
+            $table->string('name');
+            $table->string('coupon_type');
+            $table->decimal('value', 10, 2);
+            $table->string('status');
+            $table->date('valid_from');
+            $table->date('valid_to');
+        });
+        Schema::create('loyalty_customer_coupons', function (Blueprint $table) {
+            $table->increments('id');
+            $table->unsignedInteger('customer_id');
+            $table->unsignedInteger('coupon_id');
+            $table->string('is_used');
+            $table->timestamps();
+        });
+        Schema::create('lube_documents', function (Blueprint $table) {
+            $table->increments('id');
+            $table->unsignedInteger('station_id');
+            $table->unsignedInteger('shift_id');
+            $table->string('doc_type');
+            $table->unsignedInteger('account_id')->nullable();
+            $table->string('invoice_no')->nullable();
+            $table->date('date');
+            $table->string('payment_status');
+            $table->text('remarks')->nullable();
+            $table->unsignedInteger('created_by');
+            $table->timestamps();
+        });
+        Schema::create('lube_lines', function (Blueprint $table) {
+            $table->increments('id');
+            $table->unsignedInteger('document_id');
+            $table->unsignedInteger('product_id');
+            $table->decimal('qty', 10, 2);
+            $table->decimal('unit_price', 14, 2);
+            $table->decimal('tax_percent', 5, 2);
+            $table->decimal('line_amount', 14, 2)->nullable();
+            $table->decimal('tax_amount', 14, 2)->nullable();
+            $table->timestamp('created_at')->nullable();
+        });
+        Schema::create('lube_inventory', function (Blueprint $table) {
+            $table->increments('id');
+            $table->unsignedInteger('station_id');
+            $table->unsignedInteger('product_id');
+        });
+        Schema::create('loyalty_coupon_usage_logs', function (Blueprint $table) {
+            $table->increments('id');
+            $table->unsignedInteger('coupon_id');
+            $table->unsignedInteger('station_id');
+            $table->unsignedInteger('customer_id');
+            $table->unsignedInteger('document_id')->nullable();
+            $table->decimal('original_amount', 14, 2)->nullable();
+            $table->decimal('discount_amount', 14, 2)->nullable();
+            $table->decimal('paid_amount', 14, 2)->nullable();
+            $table->timestamp('used_at');
+            $table->timestamps();
+        });
+    }
+
+    protected function tearDown(): void
+    {
+        Schema::dropIfExists('loyalty_coupon_usage_logs');
+        Schema::dropIfExists('lube_inventory');
+        Schema::dropIfExists('lube_lines');
+        Schema::dropIfExists('lube_documents');
+        Schema::dropIfExists('loyalty_customer_coupons');
+        Schema::dropIfExists('coupons');
+        Schema::dropIfExists('loyalty_customers');
+        Schema::dropIfExists('stations');
+
+        parent::tearDown();
+    }
+
+    public function test_coupon_lube_sale_accepts_missing_account_id(): void
+    {
+        DB::table('stations')->insert(['id' => 42]);
+        DB::table('loyalty_customers')->insert([
+            'id' => 15,
+            'status' => 'active',
+        ]);
+        DB::table('coupons')->insert([
+            'id' => 3,
+            'name' => 'Lube discount',
+            'coupon_type' => 'percent',
+            'value' => 10,
+            'status' => 'active',
+            'valid_from' => now()->toDateString(),
+            'valid_to' => now()->addDay()->toDateString(),
+        ]);
+        DB::table('loyalty_customer_coupons')->insert([
+            'customer_id' => 15,
+            'coupon_id' => 3,
+            'is_used' => '0',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $this->postJson('/api/loyalty/lubes', [
+            'customer_id' => 15,
+            'coupon_id' => 3,
+            'station_id' => 42,
+            'shift_id' => 476,
+            'doc_type' => 'sale',
+            'invoice_no' => '11222',
+            'date' => now()->toDateString(),
+            'payment_status' => 'not_paid',
+            'created_by' => 105,
+            'lines' => [[
+                'product_id' => 11,
+                'qty' => 15,
+                'unit_price' => 3000,
+                'tax_percent' => 0,
+            ]],
+        ])
+            ->assertCreated()
+            ->assertJsonPath('id', 1);
+
+        $this->assertDatabaseHas('lube_documents', [
+            'id' => 1,
+            'account_id' => null,
+        ]);
+    }
+}

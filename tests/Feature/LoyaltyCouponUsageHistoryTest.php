@@ -2,9 +2,12 @@
 
 namespace Tests\Feature;
 
+use App\Http\Controllers\LubeController;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Mockery;
 use Tests\TestCase;
 
 class LoyaltyCouponUsageHistoryTest extends TestCase
@@ -50,6 +53,10 @@ class LoyaltyCouponUsageHistoryTest extends TestCase
             $table->unsignedInteger('coupon_id');
             $table->unsignedInteger('station_id');
             $table->unsignedInteger('customer_id');
+            $table->unsignedInteger('document_id')->nullable();
+            $table->decimal('original_amount', 14, 2)->nullable();
+            $table->decimal('discount_amount', 14, 2)->nullable();
+            $table->decimal('paid_amount', 14, 2)->nullable();
             $table->timestamp('used_at');
             $table->timestamps();
         });
@@ -101,14 +108,46 @@ class LoyaltyCouponUsageHistoryTest extends TestCase
                 'coupon_id' => $couponId,
                 'station_id' => $stationId,
                 'customer_id' => $customerId,
+                'document_id' => 101,
+                'original_amount' => 1000,
+                'discount_amount' => 100,
+                'paid_amount' => 900,
                 'used_at' => '2026-12-01 10:00:00',
-                'created_at' => now(),
+                'created_at' => '2026-12-01 08:00:00',
+                'updated_at' => now(),
+            ],
+            [
+                'coupon_id' => $couponId,
+                'station_id' => $stationId,
+                'customer_id' => $customerId,
+                'document_id' => 102,
+                'original_amount' => 2000,
+                'discount_amount' => 200,
+                'paid_amount' => 1800,
+                'used_at' => '2026-12-05 10:00:00',
+                'created_at' => '2026-11-30 23:59:00',
+                'updated_at' => now(),
+            ],
+            [
+                'coupon_id' => $couponId,
+                'station_id' => $stationId,
+                'customer_id' => $customerId,
+                'document_id' => 103,
+                'original_amount' => 3000,
+                'discount_amount' => 300,
+                'paid_amount' => 2700,
+                'used_at' => '2026-11-30 10:00:00',
+                'created_at' => '2026-12-02 00:00:00',
                 'updated_at' => now(),
             ],
             [
                 'coupon_id' => $couponId,
                 'station_id' => $stationId,
                 'customer_id' => $otherCustomerId,
+                'document_id' => null,
+                'original_amount' => null,
+                'discount_amount' => null,
+                'paid_amount' => null,
                 'used_at' => '2026-12-01 11:00:00',
                 'created_at' => now(),
                 'updated_at' => now(),
@@ -119,16 +158,71 @@ class LoyaltyCouponUsageHistoryTest extends TestCase
             ->getJson("/api/loyalty/customers/{$customerId}/coupon-usage-history")
             ->assertOk()
             ->assertJsonPath('success', true)
-            ->assertJsonCount(1, 'data')
+            ->assertJsonCount(3, 'data')
             ->assertJsonPath('data.0.customer_id', $customerId)
             ->assertJsonPath('data.0.customer_name', 'Current Customer')
             ->assertJsonPath('data.0.coupon_name', 'Welcome Discount')
             ->assertJsonPath('data.0.station_name', 'Central Station')
             ->assertJsonPath('data.0.station_address', 'Main Road')
+            ->assertJsonPath('data.0.original_amount', 3000)
+            ->assertJsonPath('data.0.discount_amount', 300)
+            ->assertJsonPath('data.0.paid_amount', 2700)
             ->assertJsonPath('data.0.is_used', 1);
+
+        $this->withToken($this->plainTextToken)
+            ->getJson("/api/loyalty/customers/{$customerId}/coupon-usage-history?from=2026-12-01&to=2026-12-01")
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.created_at', '2026-12-01 08:00:00')
+            ->assertJsonPath('data.0.original_amount', 1000)
+            ->assertJsonPath('data.0.discount_amount', 100)
+            ->assertJsonPath('data.0.paid_amount', 900);
+
+        $this->withToken($this->plainTextToken)
+            ->getJson("/api/loyalty/customers/{$customerId}/coupon-usage-history?from=2026-12-02&to=2026-12-01")
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('to');
 
         $this->withToken($this->plainTextToken)
             ->getJson("/api/loyalty/customers/{$otherCustomerId}/coupon-usage-history")
             ->assertUnauthorized();
+    }
+
+    public function test_loyalty_lube_payment_uses_existing_lube_payment_logic(): void
+    {
+        $documentId = 321;
+        DB::table('loyalty_coupon_usage_logs')->insert([
+            'coupon_id' => 1,
+            'station_id' => 1,
+            'customer_id' => 1,
+            'document_id' => $documentId,
+            'used_at' => now(),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $lubeController = Mockery::mock(LubeController::class);
+        $lubeController->shouldReceive('updatePaymentStatus')
+            ->once()
+            ->with(Mockery::type(Request::class), $documentId)
+            ->andReturn(response()->json([
+                'message' => 'Payment status updated successfully',
+                'payment_status' => 'paid',
+            ]));
+        $this->app->instance(LubeController::class, $lubeController);
+
+        $this->putJson("/api/loyalty/lubes/{$documentId}/payment-status", [
+            'payment_status' => 'paid',
+            'shift_id' => 12,
+            'payment_method' => 'cash',
+        ])
+            ->assertOk()
+            ->assertJsonPath('payment_status', 'paid');
+
+        $this->putJson('/api/loyalty/lubes/999/payment-status', [
+            'payment_status' => 'paid',
+            'shift_id' => 12,
+            'payment_method' => 'cash',
+        ])->assertNotFound();
     }
 }

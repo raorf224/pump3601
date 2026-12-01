@@ -195,7 +195,7 @@ class LubeController extends Controller
             'station_id' => 'required|integer',
             'shift_id' => 'required|integer',
             'doc_type' => 'required|in:purchase,sale',
-            'account_id' => 'required|integer',
+            'account_id' => 'nullable|integer',
             'invoice_no' => 'nullable|string',
             'date' => 'required|date',
             'payment_status' => 'required|in:paid,not_paid,partial',
