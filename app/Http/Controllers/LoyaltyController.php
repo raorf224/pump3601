@@ -242,6 +242,11 @@ class LoyaltyController extends Controller
             'email' => ['required', 'email', 'max:191'],
         ]);
 
+        $mailDeliveryError = $this->otpMailDeliveryError();
+        if ($mailDeliveryError) {
+            return $mailDeliveryError;
+        }
+
         $this->sendCustomerEmailOtp(strtolower(trim($validated['email'])));
 
         return response()->json([
@@ -1327,6 +1332,11 @@ class LoyaltyController extends Controller
 
     private function startCustomerEmailVerification(array $validated): JsonResponse
     {
+        $mailDeliveryError = $this->otpMailDeliveryError();
+        if ($mailDeliveryError) {
+            return $mailDeliveryError;
+        }
+
         $registrationData = $validated;
         $registrationData['password'] = Hash::make($validated['password']);
 
@@ -1343,6 +1353,21 @@ class LoyaltyController extends Controller
             'email_verification_required' => true,
             'email' => $validated['email'],
         ], 202);
+    }
+
+    private function otpMailDeliveryError(): ?JsonResponse
+    {
+        if (
+            app()->environment('testing')
+            || !in_array(config('mail.default'), ['log', 'array'], true)
+        ) {
+            return null;
+        }
+
+        return response()->json([
+            'success' => false,
+            'message' => 'Email delivery is not configured. Set MAIL_MAILER to a deliverable mail transport on this server.',
+        ], 503);
     }
 
     private function createCustomerRecord(
