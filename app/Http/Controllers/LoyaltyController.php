@@ -57,6 +57,37 @@ class LoyaltyController extends Controller
         ]);
     }
 
+    public function activeStationsForCustomers(): JsonResponse
+    {
+        $stations = DB::table('stations')
+            ->where('status', 1)
+            ->select([
+                'id',
+                'name',
+                'phone',
+                'location',
+                'city',
+                'lat',
+                'lng',
+            ])
+            ->orderBy('name')
+            ->get()
+            ->map(function ($station) {
+                $station->address = $station->location;
+                $station->coordinates = [
+                    'latitude' => $station->lat,
+                    'longitude' => $station->lng,
+                ];
+
+                return $station;
+            });
+
+        return response()->json([
+            'success' => true,
+            'data' => $stations,
+        ]);
+    }
+
     public function coupons(Request $request): JsonResponse
     {
         $this->authorizeLoyaltyPermission($request, 'read');

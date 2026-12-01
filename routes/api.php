@@ -64,6 +64,8 @@ Route::get('/loyalty/coupons', [LoyaltyController::class, 'coupons']);
 Route::post('/loyalty/coupons', [LoyaltyController::class, 'storeCoupon']);
 Route::put('/loyalty/coupons/{id}', [LoyaltyController::class, 'updateCoupon'])->whereNumber('id');
 Route::patch('/loyalty/coupons/{id}/status', [LoyaltyController::class, 'updateCouponStatus'])->whereNumber('id');
+Route::get('/loyalty/stations', [LoyaltyController::class, 'activeStationsForCustomers'])
+    ->name('loyalty.stations');
 Route::middleware('web')->group(function () {
     Route::get('/loyalty/coupons/assign/page', [LoyaltyController::class, 'couponAssignmentPage']);
     Route::get('/loyalty/coupons/assign/options', [LoyaltyController::class, 'couponAssignmentOptions']);
