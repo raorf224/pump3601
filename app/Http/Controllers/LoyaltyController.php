@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Mail\LoyaltyCustomerEmailOtp;
+use App\Mail\LoyaltyCustomerPasswordResetOtp;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -177,6 +178,7 @@ class LoyaltyController extends Controller
 
             DB::table('loyalty_customer_email_otps')
                 ->where('email', $email)
+                ->where('purpose', 'email_verification')
                 ->where('is_used', false)
                 ->where('is_expired', false)
                 ->where('created_at', '<', $expiredBefore)
@@ -187,6 +189,7 @@ class LoyaltyController extends Controller
 
             $otpRecord = DB::table('loyalty_customer_email_otps')
                 ->where('email', $email)
+                ->where('purpose', 'email_verification')
                 ->where('otp', $validated['otp'])
                 ->where('is_used', false)
                 ->where('is_expired', false)
@@ -242,7 +245,7 @@ class LoyaltyController extends Controller
             'email' => ['required', 'email', 'max:191'],
         ]);
 
-        $mailDeliveryError = $this->otpMailDeliveryError();
+        $mailDeliveryError = $this->mailDeliveryError();
         if ($mailDeliveryError) {
             return $mailDeliveryError;
         }
@@ -253,6 +256,115 @@ class LoyaltyController extends Controller
             'success' => true,
             'message' => 'If an unverified account exists for this email, a new OTP has been sent.',
         ]);
+    }
+
+    public function requestCustomerPasswordReset(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'email' => ['required', 'email', 'max:191'],
+            'phone' => ['required', 'string', 'max:30'],
+        ]);
+        $email = strtolower(trim($validated['email']));
+        $phone = trim($validated['phone']);
+
+        $mailDeliveryError = $this->mailDeliveryError();
+        if ($mailDeliveryError) {
+            return $mailDeliveryError;
+        }
+
+        $this->sendCustomerPasswordResetOtp($email, $phone);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'If an active verified customer matches these details, a password reset OTP has been sent.',
+        ]);
+    }
+
+    public function resetCustomerPassword(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'email' => ['required', 'email', 'max:191'],
+            'phone' => ['required', 'string', 'max:30'],
+            'otp' => ['required', 'string', 'regex:/^\d{4}$/'],
+            'password' => ['required', 'string', 'min:6', 'confirmed'],
+        ]);
+        $email = strtolower(trim($validated['email']));
+        $phone = trim($validated['phone']);
+        $now = now();
+        $expiredBefore = $now->copy()->subMinutes(self::CUSTOMER_EMAIL_OTP_TTL_MINUTES);
+
+        return DB::transaction(function () use ($validated, $email, $phone, $now, $expiredBefore) {
+            $customer = DB::table('loyalty_customers')
+                ->where('email', $email)
+                ->where('phone', $phone)
+                ->where('status', 'active')
+                ->where('is_verified', true)
+                ->lockForUpdate()
+                ->first(['id']);
+
+            if (!$customer) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'The customer details or OTP are invalid or expired.',
+                ], 422);
+            }
+
+            DB::table('loyalty_customer_email_otps')
+                ->where('email', $email)
+                ->where('purpose', 'password_reset')
+                ->where('is_used', false)
+                ->where('is_expired', false)
+                ->where('created_at', '<', $expiredBefore)
+                ->update([
+                    'is_expired' => true,
+                    'updated_at' => $now,
+                ]);
+
+            $otpRecord = DB::table('loyalty_customer_email_otps')
+                ->where('email', $email)
+                ->where('purpose', 'password_reset')
+                ->where('otp', $validated['otp'])
+                ->where('is_used', false)
+                ->where('is_expired', false)
+                ->where('created_at', '>=', $expiredBefore)
+                ->lockForUpdate()
+                ->first(['id']);
+
+            if (!$otpRecord) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'The customer details or OTP are invalid or expired.',
+                ], 422);
+            }
+
+            DB::table('loyalty_customers')
+                ->where('id', $customer->id)
+                ->update([
+                    'password' => Hash::make($validated['password']),
+                    'updated_at' => $now,
+                ]);
+
+            DB::table('loyalty_customer_email_otps')
+                ->where('id', $otpRecord->id)
+                ->update([
+                    'is_used' => true,
+                    'updated_at' => $now,
+                ]);
+            DB::table('loyalty_customer_email_otps')
+                ->where('email', $email)
+                ->where('purpose', 'password_reset')
+                ->where('is_used', false)
+                ->where('is_expired', false)
+                ->update([
+                    'is_expired' => true,
+                    'updated_at' => $now,
+                ]);
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Password reset successfully.',
+            ]);
+        });
     }
 
     public function activeBanners(): JsonResponse
@@ -1332,7 +1444,7 @@ class LoyaltyController extends Controller
 
     private function startCustomerEmailVerification(array $validated): JsonResponse
     {
-        $mailDeliveryError = $this->otpMailDeliveryError();
+        $mailDeliveryError = $this->mailDeliveryError();
         if ($mailDeliveryError) {
             return $mailDeliveryError;
         }
@@ -1355,7 +1467,7 @@ class LoyaltyController extends Controller
         ], 202);
     }
 
-    private function otpMailDeliveryError(): ?JsonResponse
+    private function mailDeliveryError(): ?JsonResponse
     {
         if (
             app()->environment('testing')
@@ -1490,6 +1602,7 @@ class LoyaltyController extends Controller
 
             $previousRegistrationData = DB::table('loyalty_customer_email_otps')
                 ->where('email', $email)
+                ->where('purpose', 'email_verification')
                 ->whereNotNull('registration_data')
                 ->orderByDesc('id')
                 ->lockForUpdate()
@@ -1510,6 +1623,7 @@ class LoyaltyController extends Controller
             $now = now();
             DB::table('loyalty_customer_email_otps')
                 ->where('email', $email)
+                ->where('purpose', 'email_verification')
                 ->where('is_expired', false)
                 ->update([
                     'is_expired' => true,
@@ -1521,6 +1635,7 @@ class LoyaltyController extends Controller
             $otpId = DB::table('loyalty_customer_email_otps')->insertGetId([
                 'email' => $email,
                 'otp' => $otp,
+                'purpose' => 'email_verification',
                 'is_used' => false,
                 'is_expired' => false,
                 'registration_data' => $storedRegistrationData,
@@ -1540,6 +1655,69 @@ class LoyaltyController extends Controller
 
         try {
             Mail::to($email)->send(new LoyaltyCustomerEmailOtp($otpRecord['otp']));
+        } catch (\Throwable $exception) {
+            DB::table('loyalty_customer_email_otps')
+                ->where('id', $otpRecord['id'])
+                ->update([
+                    'is_expired' => true,
+                    'updated_at' => now(),
+                ]);
+
+            throw $exception;
+        }
+
+        return true;
+    }
+
+    private function sendCustomerPasswordResetOtp(string $email, string $phone): bool
+    {
+        $otpRecord = DB::transaction(function () use ($email, $phone) {
+            $customer = DB::table('loyalty_customers')
+                ->where('email', $email)
+                ->where('phone', $phone)
+                ->where('status', 'active')
+                ->where('is_verified', true)
+                ->lockForUpdate()
+                ->first(['id']);
+
+            if (!$customer) {
+                return null;
+            }
+
+            $now = now();
+            DB::table('loyalty_customer_email_otps')
+                ->where('email', $email)
+                ->where('purpose', 'password_reset')
+                ->where('is_expired', false)
+                ->update([
+                    'is_expired' => true,
+                    'updated_at' => $now,
+                ]);
+
+            $otp = str_pad((string) random_int(0, 9999), 4, '0', STR_PAD_LEFT);
+            $otpId = DB::table('loyalty_customer_email_otps')->insertGetId([
+                'email' => $email,
+                'otp' => $otp,
+                'purpose' => 'password_reset',
+                'is_used' => false,
+                'is_expired' => false,
+                'registration_data' => null,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+
+            return [
+                'id' => $otpId,
+                'otp' => $otp,
+            ];
+        });
+
+        if (!$otpRecord) {
+            return false;
+        }
+
+        try {
+            Mail::to($email)->send(new LoyaltyCustomerPasswordResetOtp($otpRecord['otp']));
         } catch (\Throwable $exception) {
             DB::table('loyalty_customer_email_otps')
                 ->where('id', $otpRecord['id'])

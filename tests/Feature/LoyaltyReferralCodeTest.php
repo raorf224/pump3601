@@ -3,9 +3,11 @@
 namespace Tests\Feature;
 
 use App\Mail\LoyaltyCustomerEmailOtp;
+use App\Mail\LoyaltyCustomerPasswordResetOtp;
 use App\Models\User;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
@@ -48,6 +50,7 @@ class LoyaltyReferralCodeTest extends TestCase
             $table->id();
             $table->string('email', 191);
             $table->char('otp', 4);
+            $table->string('purpose', 32)->default('email_verification');
             $table->boolean('is_used')->default(false);
             $table->boolean('is_expired')->default(false);
             $table->longText('registration_data')->nullable();
@@ -379,6 +382,116 @@ class LoyaltyReferralCodeTest extends TestCase
         $this->assertDatabaseHas('loyalty_customers', [
             'email' => $email,
             'is_verified' => true,
+        ]);
+    }
+
+    public function test_customer_can_reset_password_with_email_phone_and_otp(): void
+    {
+        $email = 'password-reset@example.test';
+        $phone = '03000000006';
+        $deviceId = 'password-reset-device';
+
+        DB::table('loyalty_customers')->insert([
+            'player_id' => 'password-reset-player',
+            'name' => 'Password Reset Customer',
+            'phone' => $phone,
+            'email' => $email,
+            'is_verified' => true,
+            'password' => Hash::make('old-password'),
+            'device_id' => $deviceId,
+            'type' => 'new',
+            'status' => 'active',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $this->postJson('/api/loyalty/customers/forgot-password', [
+            'email' => $email,
+            'phone' => '03000000099',
+        ])
+            ->assertOk()
+            ->assertJsonPath('success', true);
+
+        $this->assertDatabaseMissing('loyalty_customer_email_otps', [
+            'email' => $email,
+            'purpose' => 'password_reset',
+        ]);
+
+        $this->postJson('/api/loyalty/customers/forgot-password', [
+            'email' => $email,
+            'phone' => $phone,
+        ])
+            ->assertOk()
+            ->assertJsonPath('success', true);
+
+        $otp = DB::table('loyalty_customer_email_otps')
+            ->where('email', $email)
+            ->where('purpose', 'password_reset')
+            ->where('is_expired', false)
+            ->value('otp');
+
+        DB::table('loyalty_customer_email_otps')
+            ->where('email', $email)
+            ->where('purpose', 'password_reset')
+            ->update(['created_at' => now()->subMinutes(11)]);
+
+        $this->postJson('/api/loyalty/customers/reset-password', [
+            'email' => $email,
+            'phone' => $phone,
+            'otp' => $otp,
+            'password' => 'new-password',
+            'password_confirmation' => 'new-password',
+        ])->assertUnprocessable();
+
+        $this->postJson('/api/loyalty/customers/forgot-password', [
+            'email' => $email,
+            'phone' => $phone,
+        ])
+            ->assertOk()
+            ->assertJsonPath('success', true);
+
+        $otp = DB::table('loyalty_customer_email_otps')
+            ->where('email', $email)
+            ->where('purpose', 'password_reset')
+            ->where('is_expired', false)
+            ->value('otp');
+
+        Mail::assertSent(LoyaltyCustomerPasswordResetOtp::class, 2);
+        Mail::assertSent(LoyaltyCustomerPasswordResetOtp::class, function ($mail) use ($otp) {
+            return $mail->otp === $otp && strpos($mail->render(), $otp) !== false;
+        });
+
+        $wrongOtp = $otp === '0000' ? '0001' : '0000';
+        $this->postJson('/api/loyalty/customers/reset-password', [
+            'email' => $email,
+            'phone' => $phone,
+            'otp' => $wrongOtp,
+            'password' => 'new-password',
+            'password_confirmation' => 'new-password',
+        ])->assertUnprocessable();
+
+        $this->postJson('/api/loyalty/customers/reset-password', [
+            'email' => $email,
+            'phone' => $phone,
+            'otp' => $otp,
+            'password' => 'new-password',
+            'password_confirmation' => 'new-password',
+        ])
+            ->assertOk()
+            ->assertJsonPath('success', true);
+
+        $this->postJson('/api/loyalty/customers/login', [
+            'identifier' => $email,
+            'password' => 'new-password',
+            'device_id' => $deviceId,
+        ])
+            ->assertOk()
+            ->assertJsonPath('success', true);
+
+        $this->assertDatabaseHas('loyalty_customer_email_otps', [
+            'email' => $email,
+            'purpose' => 'password_reset',
+            'is_used' => true,
         ]);
     }
 

@@ -91,6 +91,10 @@ Route::post('/loyalty/customers/verify-email', [LoyaltyController::class, 'verif
     ->middleware('throttle:10,1');
 Route::post('/loyalty/customers/resend-otp', [LoyaltyController::class, 'resendCustomerEmailOtp'])
     ->middleware('throttle:10,1');
+Route::post('/loyalty/customers/forgot-password', [LoyaltyController::class, 'requestCustomerPasswordReset'])
+    ->middleware('throttle:5,1');
+Route::post('/loyalty/customers/reset-password', [LoyaltyController::class, 'resetCustomerPassword'])
+    ->middleware('throttle:10,1');
 Route::post('/loyalty/customers/login', [LoyaltyController::class, 'loginCustomer']);
 Route::post('/loyalty/customers/logout', [LoyaltyController::class, 'logoutCustomer']);
 Route::post('/loyalty/customers/{id}/referral-code', [LoyaltyController::class, 'generateCustomerReferralCode'])
