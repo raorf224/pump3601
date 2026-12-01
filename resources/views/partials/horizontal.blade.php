@@ -145,6 +145,12 @@
                         </a>
                     </li>
                     <li class="pe-slide">
+                        <a href="{{ url('loyalty-banners') }}" data-page="loyalty_banners" class="pe-nav-link">
+                            <i class="bi bi-images pe-nav-icon"></i>
+                            <span class="pe-nav-content">Banners</span>
+                        </a>
+                    </li>
+                    <li class="pe-slide">
                         <a href="{{ url('api/loyalty/customers/page') }}" data-page="loyalty_customers" class="pe-nav-link">
                             <i class="bi bi-people pe-nav-icon"></i>
                             <span class="pe-nav-content">Customers</span>

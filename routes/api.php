@@ -64,6 +64,13 @@ Route::get('/loyalty/coupons', [LoyaltyController::class, 'coupons']);
 Route::post('/loyalty/coupons', [LoyaltyController::class, 'storeCoupon']);
 Route::put('/loyalty/coupons/{id}', [LoyaltyController::class, 'updateCoupon'])->whereNumber('id');
 Route::patch('/loyalty/coupons/{id}/status', [LoyaltyController::class, 'updateCouponStatus'])->whereNumber('id');
+Route::get('/loyalty/banners', [LoyaltyController::class, 'activeBanners']);
+Route::middleware('web')->group(function () {
+    Route::get('/loyalty/banners/manage', [LoyaltyController::class, 'manageBanners']);
+    Route::post('/loyalty/banners', [LoyaltyController::class, 'storeBanner']);
+    Route::patch('/loyalty/banners/{id}/status', [LoyaltyController::class, 'updateBannerStatus'])
+        ->whereNumber('id');
+});
 Route::get('/loyalty/stations', [LoyaltyController::class, 'activeStationsForCustomers'])
     ->name('loyalty.stations');
 Route::middleware('web')->group(function () {

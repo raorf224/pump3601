@@ -147,6 +147,106 @@ class LoyaltyController extends Controller
         ], 201);
     }
 
+    public function activeBanners(): JsonResponse
+    {
+        $banners = DB::table('loyalty_banners')
+            ->where('status', 'active')
+            ->orderByDesc('id')
+            ->get(['id', 'image_path', 'status', 'created_at'])
+            ->map(function ($banner) {
+                return [
+                    'id' => $banner->id,
+                    'image_url' => asset($banner->image_path),
+                    'status' => $banner->status,
+                    'created_at' => $banner->created_at,
+                ];
+            });
+
+        return response()->json([
+            'success' => true,
+            'data' => $banners,
+        ]);
+    }
+
+    public function manageBanners(Request $request): JsonResponse
+    {
+        $this->authorizeLoyaltyPermission($request, 'read');
+
+        $banners = DB::table('loyalty_banners')
+            ->orderByDesc('id')
+            ->get(['id', 'image_path', 'status', 'created_at'])
+            ->map(function ($banner) {
+                return [
+                    'id' => $banner->id,
+                    'image_url' => asset($banner->image_path),
+                    'status' => $banner->status,
+                    'created_at' => $banner->created_at,
+                ];
+            });
+
+        return response()->json([
+            'data' => $banners,
+            'can_create' => $this->hasLoyaltyPermission($request, 'create'),
+            'can_update' => $this->hasLoyaltyPermission($request, 'update'),
+        ]);
+    }
+
+    public function storeBanner(Request $request): JsonResponse
+    {
+        $this->authorizeLoyaltyPermission($request, 'create');
+
+        $validated = $request->validate([
+            'image' => ['required', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
+            'status' => ['required', 'in:active,inactive'],
+        ]);
+
+        $directory = public_path('uploads/banners');
+        if (!is_dir($directory) && !mkdir($directory, 0755, true) && !is_dir($directory)) {
+            throw new \RuntimeException('Unable to create the banner upload directory.');
+        }
+
+        $image = $validated['image'];
+        $fileName = Str::uuid()->toString() . '.' . $image->extension();
+        $image->move($directory, $fileName);
+        $imagePath = 'uploads/banners/' . $fileName;
+        $now = now();
+
+        $bannerId = DB::table('loyalty_banners')->insertGetId([
+            'image_path' => $imagePath,
+            'status' => $validated['status'],
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+
+        return response()->json([
+            'message' => 'Banner created successfully.',
+            'data' => [
+                'id' => $bannerId,
+                'image_url' => asset($imagePath),
+                'status' => $validated['status'],
+                'created_at' => $now,
+            ],
+        ], 201);
+    }
+
+    public function updateBannerStatus(Request $request, string $id): JsonResponse
+    {
+        $this->authorizeLoyaltyPermission($request, 'update');
+
+        $validated = $request->validate([
+            'status' => ['required', 'in:active,inactive'],
+        ]);
+
+        $banner = DB::table('loyalty_banners')->where('id', (int) $id);
+        abort_unless($banner->exists(), 404, 'Banner not found.');
+        $banner->update([
+            'status' => $validated['status'],
+            'updated_at' => now(),
+        ]);
+
+        return response()->json(['message' => 'Banner status updated successfully.']);
+    }
+
     public function updateCoupon(Request $request, string $id): JsonResponse
     {
         $id = (int) $id;
