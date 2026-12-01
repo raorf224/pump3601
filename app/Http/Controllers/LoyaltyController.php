@@ -31,6 +31,126 @@ class LoyaltyController extends Controller
         return view('loyalty-coupon-assignments');
     }
 
+    public function customerCouponReportOptions(Request $request): JsonResponse
+    {
+        $this->authorizeLoyaltyPermission($request, 'read', 'loyalty_coupon_assignments');
+
+        $customers = DB::table('loyalty_customers')
+            ->select(['id', 'name', 'phone', 'status'])
+            ->orderBy('name')
+            ->get();
+
+        return response()->json(['data' => $customers]);
+    }
+
+    public function customerCouponReportData(Request $request): JsonResponse
+    {
+        $this->authorizeLoyaltyPermission($request, 'read', 'loyalty_coupon_assignments');
+
+        $validated = $request->validate([
+            'report_type' => ['required', 'in:assigned,used'],
+            'customer_id' => ['nullable', 'integer', 'exists:loyalty_customers,id'],
+            'from' => ['nullable', 'date_format:Y-m-d'],
+            'to' => ['nullable', 'date_format:Y-m-d'],
+        ]);
+
+        if (
+            !empty($validated['from'])
+            && !empty($validated['to'])
+            && $validated['to'] < $validated['from']
+        ) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'to' => ['The to date must be on or after the from date.'],
+            ]);
+        }
+
+        if ($validated['report_type'] === 'assigned') {
+            $today = now()->toDateString();
+            $coupons = DB::table('loyalty_customer_coupons as customer_coupon')
+                ->join('loyalty_customers as customer', 'customer.id', '=', 'customer_coupon.customer_id')
+                ->join('coupons', 'coupons.id', '=', 'customer_coupon.coupon_id')
+                ->when($validated['customer_id'] ?? null, function ($query, $customerId) {
+                    $query->where('customer_coupon.customer_id', $customerId);
+                })
+                ->when($validated['from'] ?? null, function ($query, $from) {
+                    $query->whereDate('customer_coupon.assigned_at', '>=', $from);
+                })
+                ->when($validated['to'] ?? null, function ($query, $to) {
+                    $query->whereDate('customer_coupon.assigned_at', '<=', $to);
+                })
+                ->select([
+                    'customer_coupon.customer_id',
+                    'customer.name as customer_name',
+                    'coupons.id as coupon_id',
+                    'coupons.name',
+                    'coupons.coupon_for',
+                    'coupons.coupon_type',
+                    'coupons.value',
+                    'coupons.status',
+                    'coupons.valid_from',
+                    'coupons.valid_to',
+                    'customer_coupon.is_used',
+                    'customer_coupon.assigned_at',
+                ])
+                ->selectSub(function ($query) {
+                    $query->from('loyalty_coupon_usage_logs')
+                        ->selectRaw('MAX(used_at)')
+                        ->whereColumn('coupon_id', 'customer_coupon.coupon_id')
+                        ->whereColumn('customer_id', 'customer_coupon.customer_id');
+                }, 'last_used_at')
+                ->orderByDesc('customer_coupon.assigned_at')
+                ->orderByDesc('customer_coupon.id')
+                ->get()
+                ->map(function ($coupon) use ($today) {
+                    $coupon->is_used = (string) ($coupon->is_used ?? '0') === '1';
+                    $coupon->usable = !$coupon->is_used
+                        && $coupon->status === 'active'
+                        && $coupon->valid_from <= $today
+                        && $coupon->valid_to >= $today;
+
+                    return $coupon;
+                });
+        } else {
+            $coupons = DB::table('loyalty_coupon_usage_logs as usage')
+                ->join('loyalty_customers as customer', 'customer.id', '=', 'usage.customer_id')
+                ->join('coupons', 'coupons.id', '=', 'usage.coupon_id')
+                ->leftJoin('stations', 'stations.id', '=', 'usage.station_id')
+                ->when($validated['customer_id'] ?? null, function ($query, $customerId) {
+                    $query->where('usage.customer_id', $customerId);
+                })
+                ->when($validated['from'] ?? null, function ($query, $from) {
+                    $query->whereDate('usage.used_at', '>=', $from);
+                })
+                ->when($validated['to'] ?? null, function ($query, $to) {
+                    $query->whereDate('usage.used_at', '<=', $to);
+                })
+                ->select([
+                    'usage.id as usage_id',
+                    'usage.customer_id',
+                    'customer.name as customer_name',
+                    'coupons.id as coupon_id',
+                    'coupons.name as coupon_name',
+                    'coupons.coupon_type',
+                    'coupons.value as coupon_value',
+                    'usage.station_id',
+                    'stations.name as station_name',
+                    'stations.location as station_address',
+                    'stations.city as station_city',
+                    'usage.original_amount',
+                    'usage.discount_amount',
+                    'usage.paid_amount',
+                    'usage.used_at',
+                ])
+                ->orderByDesc('usage.used_at')
+                ->orderByDesc('usage.id')
+                ->get();
+        }
+
+        return response()->json([
+            'data' => $coupons,
+        ]);
+    }
+
     public function couponAssignmentOptions(Request $request): JsonResponse
     {
         $this->authorizeLoyaltyPermission($request, 'read', 'loyalty_coupon_assignments');

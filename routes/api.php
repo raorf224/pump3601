@@ -78,6 +78,8 @@ Route::middleware('web')->group(function () {
     Route::get('/loyalty/coupons/assign/options', [LoyaltyController::class, 'couponAssignmentOptions']);
     Route::post('/loyalty/coupons/assign', [LoyaltyController::class, 'assignSpecificCoupons']);
     Route::post('/loyalty/coupons/assignments', [LoyaltyController::class, 'specificCouponAssignments']);
+    Route::get('/loyalty/coupons-used/options', [LoyaltyController::class, 'customerCouponReportOptions']);
+    Route::post('/loyalty/coupons-used/data', [LoyaltyController::class, 'customerCouponReportData']);
 });
 Route::post('/loyalty/customers/{customerId}/coupons/assign', [LoyaltyController::class, 'assignSpecificCoupon'])->whereNumber('customerId');
 Route::get('/loyalty/customers', [LoyaltyController::class, 'customers']);
@@ -173,9 +175,12 @@ Route::get('stations-employee/{user_id}', [StationController::class, 'stationsFo
 /////////////////////////////// Products  ///////////////////////
 Route::post('createproducts', [ProductController::class, 'store'])->name('products.store');
 Route::get('products', [ProductController::class, 'index'])->name('products.index');
-Route::get('/products/{category}', [ProductController::class, 'getByCategory']);
+Route::get('/products/{category}', [ProductController::class, 'getByCategory'])
+    ->where('category', 'fuel|lubricants');
 
-Route::get('products/{id}', [ProductController::class, 'show'])->name('products.show');
+Route::get('products/{id}', [ProductController::class, 'show'])
+    ->whereNumber('id')
+    ->name('products.show');
 Route::post('updateproducts/{id}', [ProductController::class, 'update'])->name('products.update');
 Route::delete('products/{id}', [ProductController::class, 'destroy'])->name('products.destroy');
 Route::get('station-product/{id}', [ProductController::class, 'getStationProduct'])->name('products.getStationProduct');

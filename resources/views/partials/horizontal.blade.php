@@ -145,6 +145,12 @@
                         </a>
                     </li>
                     <li class="pe-slide">
+                        <a href="{{ url('coupons-used') }}" data-page="coupons_used" class="pe-nav-link">
+                            <i class="bi bi-receipt pe-nav-icon"></i>
+                            <span class="pe-nav-content">Customer Coupons</span>
+                        </a>
+                    </li>
+                    <li class="pe-slide">
                         <a href="{{ url('loyalty-banners') }}" data-page="loyalty_banners" class="pe-nav-link">
                             <i class="bi bi-images pe-nav-icon"></i>
                             <span class="pe-nav-content">Banners</span>

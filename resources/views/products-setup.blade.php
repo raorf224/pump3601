@@ -36,9 +36,11 @@
                                     <th scope="col">S.No</th>
                                     <th scope="col">Category</th>
                                     <th scope="col">Product Name</th>
+                                    <th scope="col">Sub-category</th>
                                     <th scope="col">Description</th>
                                     <th scope="col">Unit</th>
-                                    <th scope="col">Created_at</th>
+                                    <th scope="col">Image</th>
+                                    <th scope="col">Created At</th>
                                     <th scope="col">Actions</th>
                                 </tr>
                             </thead>
@@ -57,7 +59,7 @@
 <!-- Add Product Modal -->
 <div class="modal fade" id="productModal" tabindex="-1" aria-labelledby="productModalLabel" aria-hidden="true">
     <div class="modal-dialog modal-lg modal-dialog-centered">
-        <form id="productForm" class="needs-validation" novalidate>
+        <form id="productForm" class="needs-validation" method="post" enctype="multipart/form-data" novalidate>
             <div class="modal-content shadow-lg border-0">
                 <div class="modal-header">
                     <h5 class="modal-title" id="productModalLabel">Create Product</h5>
@@ -77,7 +79,18 @@
                     </div>
 
                     <div class="col-md-6">
-                        <label class="form-label fw-semibold">Name</label>
+                        <label class="form-label fw-semibold" for="sub_category">Sub-category (optional)</label>
+                        <select name="sub_category" id="sub_category" class="form-select">
+                            <option value="">Select sub-category</option>
+                            <option value="Petrol Engine Oil">Petrol Engine Oil</option>
+                            <option value="Motor Cycle Oil">Motor Cycle Oil</option>
+                            <option value="Diesel Engine Oil">Diesel Engine Oil</option>
+                            <option value="Diesel Engine Oil SAE 50">Diesel Engine Oil SAE 50</option>
+                        </select>
+                    </div>
+
+                    <div class="col-md-6">
+                        <label class="form-label fw-semibold" for="name">Name</label>
                         <input type="text" name="name" id="name" class="form-control" required>
                         <div class="invalid-feedback">Please enter product name</div>
                     </div>
@@ -95,10 +108,19 @@
                         <div class="invalid-feedback">Please enter unit</div>
                     </div>
 
+                    <div class="col-md-6">
+                        <label class="form-label fw-semibold" for="image">Product image (optional)</label>
+                        <input type="file" name="image" id="image" class="form-control"
+                            accept="image/jpeg,image/png,image/webp">
+                        <div class="form-text">JPG, PNG, or WEBP; maximum 5 MB. Leave blank to keep the current image.</div>
+                        <img id="productImagePreview" class="img-thumbnail mt-2 d-none"
+                            alt="Product image preview" style="max-height: 120px;">
+                    </div>
+
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
-                    <button type="submit" class="btn btn-primary">Save Product</button>
+                    <button id="saveProductButton" type="submit" class="btn btn-primary">Save Product</button>
                 </div>
             </div>
         </form>
@@ -117,6 +139,11 @@
 
 <script>
 let userPermissions;
+const productsApiUrl = "{{ url('/api/products') }}";
+const createProductUrl = "{{ url('/api/createproducts') }}";
+const updateProductUrl = "{{ url('/api/updateproducts') }}";
+const productImageBaseUrl = @json(url('/'));
+
 $(document).ready(function() {
     $.get(`/api/getpermissionbyuserid/{{Auth::user()->id}}/{{Auth::user()->role}}`, function(permissions) {
         userPermissions = permissions;
@@ -147,9 +174,51 @@ $(document).ready(function() {
         else toastr.info(message);
     }
 
+    function escapeHtml(value) {
+        return String(value == null ? '' : value).replace(/[&<>"']/g, function(character) {
+            return {
+                '&': '&amp;',
+                '<': '&lt;',
+                '>': '&gt;',
+                '"': '&quot;',
+                "'": '&#039;'
+            }[character];
+        });
+    }
+
+    function resetProductForm() {
+        const form = $('#productForm')[0];
+        form.reset();
+        delete form.dataset.productId;
+        $('#productForm').removeClass('was-validated');
+        $('#productModalLabel').text('Create Product');
+        $('#saveProductButton').text('Save Product');
+        $('#productImagePreview').attr('src', '').addClass('d-none');
+    }
+
+    function productImageUrl(filename) {
+        const path = String(filename).split('/').map(encodeURIComponent).join('/');
+        return `${productImageBaseUrl.replace(/\/$/, '')}/${path}`;
+    }
+
+    function getErrorMessage(xhr) {
+        const response = xhr.responseJSON;
+        if (response && response.errors) {
+            const errors = Object.values(response.errors).flat();
+            if (errors.length) {
+                return errors[0];
+            }
+        }
+        return response && response.message
+            ? response.message
+            : (xhr.responseText || 'Request failed.');
+    }
+
+    $('#add_product').on('click', resetProductForm);
+
     function loadProducts() {
         $.ajax({
-            url: "api/products",
+            url: productsApiUrl,
             method: "GET",
             success: function(response) {
 
@@ -172,19 +241,23 @@ $(document).ready(function() {
                             <i class="ri-delete-bin-line"></i>
                        </button>` :
                         '';
+                    const imageCell = product.image
+                        ? `<img src="${productImageUrl(product.image)}" alt="Product image" class="img-thumbnail" style="width: 48px; height: 48px; object-fit: cover;">`
+                        : '<span class="text-muted">N/A</span>';
 
-                    // ✅ Append product row
                     $('#productsTable tbody').append(`
                     <tr>
                         <td>${index + 1}</td>
-                        <td>${product.category}</td>
-                        <td>${product.name}</td>
-                        <td>${product.description || 'N/A'}</td>
-                        <td>${product.unit}</td>
-                        <td>${product.created_at}</td>
+                        <td>${escapeHtml(product.category)}</td>
+                        <td>${escapeHtml(product.name)}</td>
+                        <td>${escapeHtml(product.sub_category || 'N/A')}</td>
+                        <td>${escapeHtml(product.description || 'N/A')}</td>
+                        <td>${escapeHtml(product.unit)}</td>
+                        <td>${imageCell}</td>
+                        <td>${escapeHtml(product.created_at)}</td>
                         <td class="text-center">
                             <div class="d-flex justify-content-center gap-1">
-                          
+                                ${editBtn}
                                 ${deleteBtn}
                             </div>
                         </td>
@@ -203,15 +276,12 @@ $(document).ready(function() {
             },
             error: function() {
                 $('#productsTable tbody').html(
-                    '<tr><td colspan="7" class="text-center">Failed to load products</td></tr>');
+                    '<tr><td colspan="9" class="text-center">Failed to load products</td></tr>');
             }
         });
     }
 
 
-    // Load products on page load
-
-    // Create product
     $('#productForm').submit(function(e) {
         e.preventDefault();
         if (!this.checkValidity()) {
@@ -220,23 +290,64 @@ $(document).ready(function() {
             return;
         }
 
-        let formData = $(this).serialize();
+        const form = this;
+        const productId = form.dataset.productId;
+        const formData = new FormData(form);
 
         $.ajax({
-            url: "api/createproducts",
+            url: productId ? `${updateProductUrl}/${encodeURIComponent(productId)}` : createProductUrl,
             method: "POST",
             data: formData,
+            contentType: false,
+            processData: false,
             success: function() {
                 $('#productModal').modal('hide');
-                $('#productForm')[0].reset();
-                $('#productForm').removeClass('was-validated');
+                resetProductForm();
                 loadProducts();
-
-                // ✅ Toast instead of alert
-                showToast("Product created successfully!", "success");
+                showToast(productId ? 'Product updated successfully!' : 'Product created successfully!', 'success');
             },
             error: function(xhr) {
-                showToast("Error: " + xhr.responseText, "error");
+                showToast(getErrorMessage(xhr), 'error');
+            }
+        });
+    });
+
+    $('#image').on('change', function() {
+        const file = this.files && this.files[0];
+        if (!file) {
+            return;
+        }
+
+        $('#productImagePreview')
+            .attr('src', URL.createObjectURL(file))
+            .removeClass('d-none');
+    });
+
+    $(document).on('click', '.editProduct', function() {
+        const productId = $(this).data('id');
+        $.ajax({
+            url: `${productsApiUrl}/${encodeURIComponent(productId)}`,
+            method: 'GET',
+            success: function(product) {
+                resetProductForm();
+                const form = $('#productForm')[0];
+                form.dataset.productId = product.id;
+                $('#category').val(product.category);
+                $('#sub_category').val(product.sub_category || '');
+                $('#name').val(product.name);
+                $('#description').val(product.description || '');
+                $('#unit').val(product.unit);
+                $('#productModalLabel').text('Edit Product');
+                $('#saveProductButton').text('Update Product');
+                if (product.image) {
+                    $('#productImagePreview')
+                        .attr('src', productImageUrl(product.image))
+                        .removeClass('d-none');
+                }
+                $('#productModal').modal('show');
+            },
+            error: function(xhr) {
+                showToast(getErrorMessage(xhr), 'error');
             }
         });
     });
@@ -247,7 +358,7 @@ $(document).ready(function() {
 
         if (confirm("Are you sure you want to delete this product?")) {
             $.ajax({
-                url: `api/products/${productId}`,
+                url: `${productsApiUrl}/${encodeURIComponent(productId)}`,
                 method: "DELETE",
                 success: function() {
                     loadProducts();
