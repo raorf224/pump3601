@@ -82,6 +82,10 @@ Route::patch('/loyalty/customers/{id}/status', [LoyaltyController::class, 'updat
 Route::post('/loyalty/customers/register', [LoyaltyController::class, 'registerCustomer']);
 Route::post('/loyalty/customers/login', [LoyaltyController::class, 'loginCustomer']);
 Route::post('/loyalty/customers/logout', [LoyaltyController::class, 'logoutCustomer']);
+Route::post('/loyalty/customers/{id}/referral-code', [LoyaltyController::class, 'generateCustomerReferralCode'])
+    ->whereNumber('id');
+Route::get('/loyalty/customers/{id}/referral-history', [LoyaltyController::class, 'customerReferralHistory'])
+    ->whereNumber('id');
 Route::post('/loyalty/customers/{id}/details', [LoyaltyController::class, 'customerDetailsForApp'])->whereNumber('id');
 Route::get('/loyalty/customers/{id}/coupons', [LoyaltyController::class, 'customerCouponsForApp'])->whereNumber('id');
 Route::get('/loyalty/customers/{id}/coupon-usage-history', [LoyaltyController::class, 'customerCouponUsageHistory'])->whereNumber('id');

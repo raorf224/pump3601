@@ -641,6 +641,108 @@ class LoyaltyController extends Controller
         return $this->createCustomerRecord($this->validateCustomer($request));
     }
 
+    public function generateCustomerReferralCode(Request $request, string $id): JsonResponse
+    {
+        $customerId = (int) $id;
+
+        abort_unless(
+            $this->authenticatedLoyaltyCustomerId($request) === $customerId,
+            401,
+            'Unauthenticated customer session.'
+        );
+
+        $customer = DB::table('loyalty_customers')
+            ->where('id', $customerId)
+            ->where('status', 'active')
+            ->first(['id']);
+
+        abort_unless($customer, 401, 'Customer session is no longer valid.');
+
+        $referralCode = DB::transaction(function () use ($customerId) {
+            DB::table('loyalty_customers')
+                ->where('id', $customerId)
+                ->lockForUpdate()
+                ->first();
+
+            do {
+                $referralNumber = Str::upper(Str::random(12));
+            } while (DB::table('loyalty_customer_referral_codes')
+                ->where('referral_number', $referralNumber)
+                ->exists());
+
+            $now = now();
+            $codeId = DB::table('loyalty_customer_referral_codes')->insertGetId([
+                'customer_id' => $customerId,
+                'referral_number' => $referralNumber,
+                'is_used' => false,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+
+            return DB::table('loyalty_customer_referral_codes')
+                ->where('id', $codeId)
+                ->first();
+        });
+        $referralCode->is_used = (bool) $referralCode->is_used;
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Referral code generated successfully.',
+            'data' => $referralCode,
+        ], 201);
+    }
+
+    public function customerReferralHistory(Request $request, string $id): JsonResponse
+    {
+        $customerId = (int) $id;
+
+        abort_unless(
+            $this->authenticatedLoyaltyCustomerId($request) === $customerId,
+            401,
+            'Unauthenticated customer session.'
+        );
+
+        $customerExists = DB::table('loyalty_customers')
+            ->where('id', $customerId)
+            ->where('status', 'active')
+            ->exists();
+
+        abort_unless($customerExists, 401, 'Customer session is no longer valid.');
+
+        $history = DB::table('loyalty_customer_referral_code_usage_logs as usage')
+            ->join(
+                'loyalty_customer_referral_codes as referral_code',
+                'referral_code.id',
+                '=',
+                'usage.referral_code_id'
+            )
+            ->join(
+                'loyalty_customers as referred_customer',
+                'referred_customer.id',
+                '=',
+                'usage.referred_customer_id'
+            )
+            ->where('usage.referrer_customer_id', $customerId)
+            ->select([
+                'usage.id as usage_id',
+                'usage.referral_code_id',
+                'referral_code.referral_number',
+                'usage.referrer_customer_id',
+                'usage.referred_customer_id',
+                'referred_customer.name as referred_customer_name',
+                'referred_customer.phone as referred_customer_phone',
+                'usage.used_at',
+            ])
+            ->orderByDesc('usage.used_at')
+            ->orderByDesc('usage.id')
+            ->get();
+
+        return response()->json([
+            'success' => true,
+            'data' => $history,
+        ]);
+    }
+
     public function loginCustomer(Request $request): JsonResponse
     {
         $validated = $request->validate([
@@ -937,7 +1039,14 @@ class LoyaltyController extends Controller
             'password' => ['required', 'string', 'min:6', 'max:255'],
             'device_id' => ['required', 'string', 'max:191', 'unique:loyalty_customers,device_id'],
             'type' => ['required', 'in:new,referral'],
-            'referral_number' => ['nullable', 'string', 'max:100'],
+            'referral_number' => [
+                'nullable',
+                'string',
+                'max:100',
+                Rule::requiredIf($request->input('type') === 'referral'),
+                Rule::exists('loyalty_customer_referral_codes', 'referral_number')
+                    ->where('is_used', 0),
+            ],
             'status' => ['sometimes', 'in:active,inactive'],
         ]);
     }
@@ -948,6 +1057,21 @@ class LoyaltyController extends Controller
                 $this->assertDeviceIdIsAvailable($validated['device_id']);
 
                 $now = now();
+                $referralCode = null;
+                if ($validated['type'] === 'referral') {
+                    $referralCode = DB::table('loyalty_customer_referral_codes')
+                        ->where('referral_number', $validated['referral_number'])
+                        ->where('is_used', false)
+                        ->lockForUpdate()
+                        ->first();
+
+                    if (!$referralCode) {
+                        throw \Illuminate\Validation\ValidationException::withMessages([
+                            'referral_number' => ['This referral code is invalid or has already been used.'],
+                        ]);
+                    }
+                }
+
                 $customerId = DB::table('loyalty_customers')->insertGetId([
                     'player_id' => $validated['player_id'],
                     'name' => $validated['name'],
@@ -957,9 +1081,7 @@ class LoyaltyController extends Controller
                     'password' => Hash::make($validated['password']),
                     'device_id' => $validated['device_id'],
                     'type' => $validated['type'],
-                    'referral_number' => $validated['type'] === 'referral'
-                        ? ($validated['referral_number'] ?? null)
-                        : null,
+                    'referral_number' => $referralCode->referral_number ?? null,
                     'status' => $validated['status'] ?? 'active',
                     'created_at' => $now,
                     'updated_at' => $now,
@@ -989,6 +1111,31 @@ class LoyaltyController extends Controller
                             ];
                         })->all()
                     );
+                }
+
+                if ($referralCode) {
+                    $updatedReferralCode = DB::table('loyalty_customer_referral_codes')
+                        ->where('id', $referralCode->id)
+                        ->where('is_used', false)
+                        ->update([
+                            'is_used' => true,
+                            'updated_at' => $now,
+                        ]);
+
+                    if ($updatedReferralCode !== 1) {
+                        throw \Illuminate\Validation\ValidationException::withMessages([
+                            'referral_number' => ['This referral code has already been used.'],
+                        ]);
+                    }
+
+                    DB::table('loyalty_customer_referral_code_usage_logs')->insert([
+                        'referral_code_id' => $referralCode->id,
+                        'referrer_customer_id' => $referralCode->customer_id,
+                        'referred_customer_id' => $customerId,
+                        'used_at' => $now,
+                        'created_at' => $now,
+                        'updated_at' => $now,
+                    ]);
                 }
 
             return $customerId;
