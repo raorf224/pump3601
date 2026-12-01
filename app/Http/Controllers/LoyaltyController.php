@@ -800,6 +800,53 @@ class LoyaltyController extends Controller
         ]);
     }
 
+    public function customerCouponUsageHistory(Request $request, string $id): JsonResponse
+    {
+        $id = (int) $id;
+
+        abort_unless(
+            $this->authenticatedLoyaltyCustomerId($request) === $id,
+            401,
+            'Unauthenticated customer session.'
+        );
+
+        $customer = DB::table('loyalty_customers')
+            ->where('id', $id)
+            ->where('status', 'active')
+            ->first(['id', 'name']);
+
+        abort_unless($customer, 401, 'Customer session is no longer valid.');
+
+        $history = DB::table('loyalty_coupon_usage_logs as usage')
+            ->join('coupons', 'coupons.id', '=', 'usage.coupon_id')
+            ->join('stations', 'stations.id', '=', 'usage.station_id')
+            ->join('loyalty_customers as customer', 'customer.id', '=', 'usage.customer_id')
+            ->where('usage.customer_id', $id)
+            ->select([
+                'usage.id as usage_id',
+                'usage.customer_id',
+                'customer.name as customer_name',
+                'usage.coupon_id',
+                'coupons.name as coupon_name',
+                'coupons.coupon_type',
+                'coupons.value as coupon_value',
+                'usage.station_id',
+                'stations.name as station_name',
+                'stations.location as station_address',
+                'stations.city as station_city',
+                'usage.used_at',
+            ])
+            ->selectRaw('1 as is_used')
+            ->orderByDesc('usage.used_at')
+            ->orderByDesc('usage.id')
+            ->get();
+
+        return response()->json([
+            'success' => true,
+            'data' => $history,
+        ]);
+    }
+
     public function logoutCustomer(Request $request): JsonResponse
     {
         $this->revokePresentedCustomerToken($request);

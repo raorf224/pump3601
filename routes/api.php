@@ -84,6 +84,7 @@ Route::post('/loyalty/customers/login', [LoyaltyController::class, 'loginCustome
 Route::post('/loyalty/customers/logout', [LoyaltyController::class, 'logoutCustomer']);
 Route::post('/loyalty/customers/{id}/details', [LoyaltyController::class, 'customerDetailsForApp'])->whereNumber('id');
 Route::get('/loyalty/customers/{id}/coupons', [LoyaltyController::class, 'customerCouponsForApp'])->whereNumber('id');
+Route::get('/loyalty/customers/{id}/coupon-usage-history', [LoyaltyController::class, 'customerCouponUsageHistory'])->whereNumber('id');
 Route::put('/loyalty/customers/{id}/password', [LoyaltyController::class, 'changeCustomerPassword'])->whereNumber('id');
 Route::post('/loyalty/lubes', [LoyaltyController::class, 'storeLubeSaleWithCoupon']);
 
