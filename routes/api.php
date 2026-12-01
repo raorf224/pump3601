@@ -87,6 +87,10 @@ Route::get('/loyalty/customers/{id}', [LoyaltyController::class, 'customer'])->w
 Route::put('/loyalty/customers/{id}', [LoyaltyController::class, 'updateCustomer'])->whereNumber('id');
 Route::patch('/loyalty/customers/{id}/status', [LoyaltyController::class, 'updateCustomerStatus'])->whereNumber('id');
 Route::post('/loyalty/customers/register', [LoyaltyController::class, 'registerCustomer']);
+Route::post('/loyalty/customers/verify-email', [LoyaltyController::class, 'verifyCustomerEmail'])
+    ->middleware('throttle:10,1');
+Route::post('/loyalty/customers/resend-otp', [LoyaltyController::class, 'resendCustomerEmailOtp'])
+    ->middleware('throttle:10,1');
 Route::post('/loyalty/customers/login', [LoyaltyController::class, 'loginCustomer']);
 Route::post('/loyalty/customers/logout', [LoyaltyController::class, 'logoutCustomer']);
 Route::post('/loyalty/customers/{id}/referral-code', [LoyaltyController::class, 'generateCustomerReferralCode'])

@@ -2,16 +2,20 @@
 
 namespace App\Http\Controllers;
 
+use App\Mail\LoyaltyCustomerEmailOtp;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
 class LoyaltyController extends Controller
 {
+    private const CUSTOMER_EMAIL_OTP_TTL_MINUTES = 10;
+
     public function customerPage(Request $request): View
     {
         $this->authorizeLoyaltyPermission($request, 'read', 'loyalty_customers');
@@ -145,6 +149,98 @@ class LoyaltyController extends Controller
             'message' => 'Coupon created successfully.',
             'id' => $couponId,
         ], 201);
+    }
+
+    public function verifyCustomerEmail(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'email' => ['required', 'email', 'max:191'],
+            'otp' => ['required', 'string', 'regex:/^\d{4}$/'],
+        ]);
+        $email = strtolower(trim($validated['email']));
+        $now = now();
+        $expiredBefore = $now->copy()->subMinutes(self::CUSTOMER_EMAIL_OTP_TTL_MINUTES);
+
+        return DB::transaction(function () use ($email, $validated, $now, $expiredBefore) {
+            $customer = DB::table('loyalty_customers')
+                ->where('email', $email)
+                ->lockForUpdate()
+                ->first(['id', 'is_verified']);
+
+            if (!$customer) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'The email or OTP is invalid or expired.',
+                ], 422);
+            }
+
+            if ((bool) $customer->is_verified) {
+                return response()->json([
+                    'success' => true,
+                    'message' => 'Email is already verified.',
+                    'is_verified' => true,
+                ]);
+            }
+
+            DB::table('loyalty_customer_email_otps')
+                ->where('email', $email)
+                ->where('is_used', false)
+                ->where('is_expired', false)
+                ->where('created_at', '<', $expiredBefore)
+                ->update([
+                    'is_expired' => true,
+                    'updated_at' => $now,
+                ]);
+
+            $otpRecord = DB::table('loyalty_customer_email_otps')
+                ->where('email', $email)
+                ->where('otp', $validated['otp'])
+                ->where('is_used', false)
+                ->where('is_expired', false)
+                ->where('created_at', '>=', $expiredBefore)
+                ->lockForUpdate()
+                ->first(['id']);
+
+            if (!$otpRecord) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'The email or OTP is invalid or expired.',
+                ], 422);
+            }
+
+            DB::table('loyalty_customer_email_otps')
+                ->where('id', $otpRecord->id)
+                ->update([
+                    'is_used' => true,
+                    'updated_at' => $now,
+                ]);
+            DB::table('loyalty_customers')
+                ->where('id', $customer->id)
+                ->update([
+                    'is_verified' => true,
+                    'updated_at' => $now,
+                ]);
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Email verified successfully.',
+                'is_verified' => true,
+            ]);
+        });
+    }
+
+    public function resendCustomerEmailOtp(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'email' => ['required', 'email', 'max:191'],
+        ]);
+
+        $this->sendCustomerEmailOtp(strtolower(trim($validated['email'])));
+
+        return response()->json([
+            'success' => true,
+            'message' => 'If an unverified account exists for this email, a new OTP has been sent.',
+        ]);
     }
 
     public function activeBanners(): JsonResponse
@@ -319,6 +415,7 @@ class LoyaltyController extends Controller
                 'name',
                 'phone',
                 'email',
+                'is_verified',
                 'company',
                 'device_id',
                 'type',
@@ -366,6 +463,8 @@ class LoyaltyController extends Controller
 
     public function storeCustomer(Request $request): JsonResponse
     {
+        $this->authorizeLoyaltyPermission($request, 'create', 'loyalty_customers');
+
         return $this->createCustomerRecord($this->validateCustomer($request));
     }
 
@@ -768,7 +867,18 @@ class LoyaltyController extends Controller
 
     public function registerCustomer(Request $request): JsonResponse
     {
-        return $this->createCustomerRecord($this->validateCustomer($request));
+        $validated = $this->validateCustomer($request);
+        $response = $this->createCustomerRecord($validated, false);
+        $customer = $response->getData(true)['data'];
+
+        $this->sendCustomerEmailOtp($validated['email']);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Registration successful. Verify the 4-digit OTP sent to your email.',
+            'email_verification_required' => true,
+            'data' => $customer,
+        ], 201);
     }
 
     public function generateCustomerReferralCode(Request $request, string $id): JsonResponse
@@ -904,6 +1014,14 @@ class LoyaltyController extends Controller
             return response()->json([
                 'success' => false,
                 'message' => 'Customer account is inactive.',
+            ], 403);
+        }
+
+        if (!(bool) $customer->is_verified) {
+            return response()->json([
+                'success' => false,
+                'email_verification_required' => true,
+                'message' => 'Please verify your email before logging in.',
             ], 403);
         }
 
@@ -1184,6 +1302,12 @@ class LoyaltyController extends Controller
 
     private function validateCustomer(Request $request): array
     {
+        if ($request->filled('email')) {
+            $request->merge([
+                'email' => strtolower(trim((string) $request->input('email'))),
+            ]);
+        }
+
         return $request->validate([
             'player_id' => ['required', 'string', 'max:191', 'unique:loyalty_customers,player_id'],
             'name' => ['required', 'string', 'max:150'],
@@ -1205,9 +1329,9 @@ class LoyaltyController extends Controller
         ]);
     }
 
-    private function createCustomerRecord(array $validated): JsonResponse
+    private function createCustomerRecord(array $validated, bool $isVerified = true): JsonResponse
     {
-        $customerId = DB::transaction(function () use ($validated) {
+        $customerId = DB::transaction(function () use ($validated, $isVerified) {
                 $this->assertDeviceIdIsAvailable($validated['device_id']);
 
                 $now = now();
@@ -1231,6 +1355,7 @@ class LoyaltyController extends Controller
                     'name' => $validated['name'],
                     'phone' => $validated['phone'],
                     'email' => $validated['email'],
+                    'is_verified' => $isVerified,
                     'company' => $validated['company'] ?? null,
                     'password' => Hash::make($validated['password']),
                     'device_id' => $validated['device_id'],
@@ -1305,6 +1430,63 @@ class LoyaltyController extends Controller
         ], 201);
     }
 
+    private function sendCustomerEmailOtp(string $email): bool
+    {
+        $otpRecord = DB::transaction(function () use ($email) {
+            $customer = DB::table('loyalty_customers')
+                ->where('email', $email)
+                ->lockForUpdate()
+                ->first(['id', 'is_verified']);
+
+            if (!$customer || (bool) $customer->is_verified) {
+                return null;
+            }
+
+            $now = now();
+            DB::table('loyalty_customer_email_otps')
+                ->where('email', $email)
+                ->where('is_expired', false)
+                ->update([
+                    'is_expired' => true,
+                    'updated_at' => $now,
+                ]);
+
+            $otp = str_pad((string) random_int(0, 9999), 4, '0', STR_PAD_LEFT);
+            $otpId = DB::table('loyalty_customer_email_otps')->insertGetId([
+                'email' => $email,
+                'otp' => $otp,
+                'is_used' => false,
+                'is_expired' => false,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+
+            return [
+                'id' => $otpId,
+                'otp' => $otp,
+            ];
+        });
+
+        if (!$otpRecord) {
+            return false;
+        }
+
+        try {
+            Mail::to($email)->send(new LoyaltyCustomerEmailOtp($otpRecord['otp']));
+        } catch (\Throwable $exception) {
+            DB::table('loyalty_customer_email_otps')
+                ->where('id', $otpRecord['id'])
+                ->update([
+                    'is_expired' => true,
+                    'updated_at' => now(),
+                ]);
+
+            throw $exception;
+        }
+
+        return true;
+    }
+
     private function customerDetailsQuery()
     {
         return DB::table('loyalty_customers')
@@ -1314,6 +1496,7 @@ class LoyaltyController extends Controller
                 'name',
                 'phone',
                 'email',
+                'is_verified',
                 'company',
                 'device_id',
                 'type',

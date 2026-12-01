@@ -2,8 +2,10 @@
 
 namespace Tests\Feature;
 
+use App\Mail\LoyaltyCustomerEmailOtp;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
 
@@ -21,6 +23,7 @@ class LoyaltyReferralCodeTest extends TestCase
             $table->string('name');
             $table->string('phone')->unique();
             $table->string('email')->unique();
+            $table->boolean('is_verified')->default(true);
             $table->string('company')->nullable();
             $table->string('password');
             $table->string('device_id')->unique();
@@ -37,6 +40,15 @@ class LoyaltyReferralCodeTest extends TestCase
             $table->string('name')->nullable();
             $table->timestamp('last_used_at')->nullable();
             $table->timestamp('expires_at')->nullable();
+            $table->timestamps();
+        });
+
+        Schema::create('loyalty_customer_email_otps', function (Blueprint $table) {
+            $table->id();
+            $table->string('email', 191);
+            $table->char('otp', 4);
+            $table->boolean('is_used')->default(false);
+            $table->boolean('is_expired')->default(false);
             $table->timestamps();
         });
 
@@ -72,6 +84,8 @@ class LoyaltyReferralCodeTest extends TestCase
             $table->timestamp('assigned_at');
             $table->timestamps();
         });
+
+        Mail::fake();
     }
 
     protected function tearDown(): void
@@ -80,6 +94,7 @@ class LoyaltyReferralCodeTest extends TestCase
         Schema::dropIfExists('coupons');
         Schema::dropIfExists('loyalty_customer_referral_code_usage_logs');
         Schema::dropIfExists('loyalty_customer_referral_codes');
+        Schema::dropIfExists('loyalty_customer_email_otps');
         Schema::dropIfExists('loyalty_customer_access_tokens');
         Schema::dropIfExists('loyalty_customers');
 
@@ -192,5 +207,99 @@ class LoyaltyReferralCodeTest extends TestCase
                 'referred_customer_name' => 'Referred Customer Two',
                 'referral_number' => $secondReferralNumber,
             ]);
+    }
+
+    public function test_resending_expires_old_otp_and_customer_must_verify_before_login(): void
+    {
+        $email = 'otp-customer@example.test';
+        $password = 'secret123';
+        $deviceId = 'otp-device';
+
+        $this->postJson('/api/loyalty/customers/register', [
+            'player_id' => 'otp-player',
+            'name' => 'OTP Customer',
+            'phone' => '03000000004',
+            'email' => $email,
+            'password' => $password,
+            'device_id' => $deviceId,
+            'type' => 'new',
+        ])
+            ->assertCreated()
+            ->assertJsonPath('email_verification_required', true)
+            ->assertJsonPath('data.is_verified', 0);
+
+        $customerId = DB::table('loyalty_customers')->where('email', $email)->value('id');
+        $oldOtp = DB::table('loyalty_customer_email_otps')
+            ->where('email', $email)
+            ->value('otp');
+
+        $this->postJson('/api/loyalty/customers/login', [
+            'identifier' => $email,
+            'password' => $password,
+            'device_id' => $deviceId,
+        ])
+            ->assertForbidden()
+            ->assertJsonPath('email_verification_required', true);
+
+        $this->postJson('/api/loyalty/customers/resend-otp', ['email' => $email])
+            ->assertOk();
+        $this->assertDatabaseHas('loyalty_customer_email_otps', [
+            'email' => $email,
+            'otp' => $oldOtp,
+            'is_expired' => true,
+        ]);
+
+        $this->postJson('/api/loyalty/customers/verify-email', [
+            'email' => $email,
+            'otp' => $oldOtp,
+        ])->assertUnprocessable();
+
+        $currentOtp = DB::table('loyalty_customer_email_otps')
+            ->where('email', $email)
+            ->where('is_expired', false)
+            ->value('otp');
+        DB::table('loyalty_customer_email_otps')
+            ->where('email', $email)
+            ->where('otp', $currentOtp)
+            ->update(['created_at' => now()->subMinutes(11)]);
+
+        $this->postJson('/api/loyalty/customers/verify-email', [
+            'email' => $email,
+            'otp' => $currentOtp,
+        ])->assertUnprocessable();
+        $this->assertDatabaseHas('loyalty_customer_email_otps', [
+            'email' => $email,
+            'otp' => $currentOtp,
+            'is_expired' => true,
+        ]);
+
+        $this->postJson('/api/loyalty/customers/resend-otp', ['email' => $email])
+            ->assertOk();
+        $validOtp = DB::table('loyalty_customer_email_otps')
+            ->where('email', $email)
+            ->where('is_expired', false)
+            ->value('otp');
+
+        $this->postJson('/api/loyalty/customers/verify-email', [
+            'email' => $email,
+            'otp' => $validOtp,
+        ])
+            ->assertOk()
+            ->assertJsonPath('is_verified', true);
+
+        $this->assertDatabaseHas('loyalty_customers', [
+            'id' => $customerId,
+            'is_verified' => true,
+        ]);
+
+        $this->postJson('/api/loyalty/customers/login', [
+            'identifier' => $email,
+            'password' => $password,
+            'device_id' => $deviceId,
+        ])
+            ->assertOk()
+            ->assertJsonPath('success', true);
+
+        Mail::assertSent(LoyaltyCustomerEmailOtp::class, 3);
     }
 }
