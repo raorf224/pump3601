@@ -116,11 +116,31 @@ class ProductSetupTest extends TestCase
                 'created_at' => now(),
                 'updated_at' => now(),
             ],
+            [
+                'name' => 'Diesel Engine Oil',
+                'category' => 'lubricants',
+                'description' => 'Diesel oil',
+                'unit' => 'bottle',
+                'sub_category' => 'Diesel Engine Oil',
+                'image' => null,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ],
+            [
+                'name' => 'Diesel Engine Oil SAE 50',
+                'category' => 'lubricants',
+                'description' => 'Diesel SAE 50 oil',
+                'unit' => 'bottle',
+                'sub_category' => 'Diesel Engine Oil SAE 50',
+                'image' => null,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ],
         ]);
 
         $this->getJson('/api/products/lubricants')
             ->assertOk()
-            ->assertJsonCount(2)
+            ->assertJsonCount(4)
             ->assertJsonFragment([
                 'sub_category' => 'Petrol Engine Oil',
                 'image' => 'uploads/products/petrol-oil.png',
@@ -140,9 +160,15 @@ class ProductSetupTest extends TestCase
             $filteredResponse->json('0.image_url')
         );
 
+        $dieselResponse = $this->get('/api/products/lubricants?sub_category=diesel%20engine');
+        $dieselResponse
+            ->assertOk()
+            ->assertJsonCount(2)
+            ->assertJsonFragment(['name' => 'Diesel Engine Oil'])
+            ->assertJsonFragment(['name' => 'Diesel Engine Oil SAE 50']);
+
         $this->getJson('/api/products/lubricants?sub_category=unknown')
-            ->assertUnprocessable()
-            ->assertJsonValidationErrors('sub_category');
+            ->assertNotFound();
     }
 
     public function test_product_image_and_subcategory_can_be_created_and_edited(): void

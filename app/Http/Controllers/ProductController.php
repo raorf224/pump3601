@@ -66,13 +66,23 @@ class ProductController extends Controller
             return response()->json(['message' => 'Invalid category'], 400);
         }
 
-        $validated = $request->validate([
-            'sub_category' => ['sometimes', 'nullable', 'string', Rule::in(self::PRODUCT_SUB_CATEGORIES)],
-        ]);
+        $subCategory = $request->query('sub_category');
+        if ($subCategory !== null && !is_string($subCategory)) {
+            return response()->json([
+                'message' => 'The sub_category filter must be a string.',
+            ], 422);
+        }
+
+        $subCategory = trim($subCategory ?? '');
+        if (strlen($subCategory) > 45) {
+            return response()->json([
+                'message' => 'The sub_category filter may not be greater than 45 characters.',
+            ], 422);
+        }
 
         $productsQuery = DB::table('products')->where('category', $category);
-        if (!empty($validated['sub_category'])) {
-            $productsQuery->where('sub_category', $validated['sub_category']);
+        if ($subCategory !== '') {
+            $productsQuery->whereRaw('LOWER(sub_category) LIKE ?', ['%' . strtolower($subCategory) . '%']);
         }
 
         $products = $productsQuery->get()->map(function ($product) {
