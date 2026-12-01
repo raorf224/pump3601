@@ -145,8 +145,15 @@ class LoyaltyReferralCodeTest extends TestCase
             ->assertJsonPath('data.is_used', false);
         $secondReferralNumber = $secondResponse->json('data.referral_number');
         $this->assertNotSame($referralNumber, $secondReferralNumber);
+
+        $unusedResponse = $this->withToken($this->plainTextToken)
+            ->postJson("/api/loyalty/customers/{$customerId}/referral-code")
+            ->assertCreated()
+            ->assertJsonPath('data.is_used', false);
+        $unusedReferralNumber = $unusedResponse->json('data.referral_number');
+
         $this->assertSame(
-            2,
+            3,
             DB::table('loyalty_customer_referral_codes')
                 ->where('customer_id', $customerId)
                 ->count()
@@ -202,7 +209,7 @@ class LoyaltyReferralCodeTest extends TestCase
         $this->withToken($this->plainTextToken)
             ->getJson("/api/loyalty/customers/{$customerId}/referral-history")
             ->assertOk()
-            ->assertJsonCount(2, 'data')
+            ->assertJsonCount(3, 'data')
             ->assertJsonFragment([
                 'referred_customer_id' => 2,
                 'referred_customer_name' => 'Referred Customer One',
@@ -212,6 +219,11 @@ class LoyaltyReferralCodeTest extends TestCase
                 'referred_customer_id' => 3,
                 'referred_customer_name' => 'Referred Customer Two',
                 'referral_number' => $secondReferralNumber,
+            ])
+            ->assertJsonFragment([
+                'referred_customer_id' => null,
+                'referral_number' => $unusedReferralNumber,
+                'is_used' => false,
             ]);
     }
 

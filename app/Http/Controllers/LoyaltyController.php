@@ -1062,33 +1062,40 @@ class LoyaltyController extends Controller
 
         abort_unless($customerExists, 401, 'Customer session is no longer valid.');
 
-        $history = DB::table('loyalty_customer_referral_code_usage_logs as usage')
-            ->join(
-                'loyalty_customer_referral_codes as referral_code',
-                'referral_code.id',
+        $history = DB::table('loyalty_customer_referral_codes as referral_code')
+            ->leftJoin(
+                'loyalty_customer_referral_code_usage_logs as usage',
+                'usage.referral_code_id',
                 '=',
-                'usage.referral_code_id'
+                'referral_code.id'
             )
-            ->join(
+            ->leftJoin(
                 'loyalty_customers as referred_customer',
                 'referred_customer.id',
                 '=',
                 'usage.referred_customer_id'
             )
-            ->where('usage.referrer_customer_id', $customerId)
+            ->where('referral_code.customer_id', $customerId)
             ->select([
                 'usage.id as usage_id',
-                'usage.referral_code_id',
+                'referral_code.id as referral_code_id',
                 'referral_code.referral_number',
-                'usage.referrer_customer_id',
+                'referral_code.customer_id as referrer_customer_id',
+                'referral_code.is_used',
+                'referral_code.created_at as referral_created_at',
                 'usage.referred_customer_id',
                 'referred_customer.name as referred_customer_name',
                 'referred_customer.phone as referred_customer_phone',
                 'usage.used_at',
             ])
-            ->orderByDesc('usage.used_at')
-            ->orderByDesc('usage.id')
-            ->get();
+            ->orderByDesc('referral_code.created_at')
+            ->orderByDesc('referral_code.id')
+            ->get()
+            ->map(function ($item) {
+                $item->is_used = (bool) $item->is_used;
+
+                return $item;
+            });
 
         return response()->json([
             'success' => true,
