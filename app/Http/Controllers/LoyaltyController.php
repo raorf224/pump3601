@@ -1036,20 +1036,30 @@ class LoyaltyController extends Controller
                 ->first(['id', 'email']);
             abort_unless($customer !== null, 404, 'Customer not found.');
 
-            $hasCouponUsage = DB::table('loyalty_coupon_usage_logs')
+            $referralCodeIds = DB::table('loyalty_customer_referral_codes')
                 ->where('customer_id', $id)
-                ->exists();
-            $hasReferralUsage = DB::table('loyalty_customer_referral_code_usage_logs')
-                ->where('referrer_customer_id', $id)
-                ->orWhere('referred_customer_id', $id)
-                ->exists();
+                ->pluck('id');
 
-            abort_if(
-                $hasCouponUsage || $hasReferralUsage,
-                409,
-                'Customer has loyalty or referral history and cannot be deleted.'
-            );
+            DB::table('loyalty_coupon_usage_logs')
+                ->where('customer_id', $id)
+                ->delete();
 
+            DB::table('loyalty_customer_referral_code_usage_logs')
+                ->where(function ($query) use ($id, $referralCodeIds) {
+                    $query->where('referrer_customer_id', $id)
+                        ->orWhere('referred_customer_id', $id);
+
+                    if ($referralCodeIds->isNotEmpty()) {
+                        $query->orWhereIn('referral_code_id', $referralCodeIds);
+                    }
+                })
+                ->delete();
+            DB::table('loyalty_customer_coupons')
+                ->where('customer_id', $id)
+                ->delete();
+            DB::table('loyalty_customer_referral_codes')
+                ->where('customer_id', $id)
+                ->delete();
             DB::table('loyalty_customer_access_tokens')
                 ->where('customer_id', $id)
                 ->delete();
@@ -1059,7 +1069,9 @@ class LoyaltyController extends Controller
             DB::table('loyalty_customers')->where('id', $id)->delete();
         });
 
-        return response()->json(['message' => 'Loyalty customer deleted successfully.']);
+        return response()->json([
+            'message' => 'Loyalty customer and related history deleted successfully.',
+        ]);
     }
 
     public function assignSpecificCoupon(Request $request, string $customerId): JsonResponse

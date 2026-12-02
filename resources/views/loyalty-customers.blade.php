@@ -237,7 +237,9 @@
     }
 
     async function deleteCustomer(customer) {
-        if (!window.confirm(`Permanently delete loyalty customer "${customer.name}"?`)) {
+        if (!window.confirm(
+            `Permanently delete "${customer.name}" and all linked coupon/referral history? This cannot be undone.`
+        )) {
             return;
         }
 

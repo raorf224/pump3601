@@ -53,6 +53,21 @@ class LoyaltyCustomerDeletionTest extends TestCase
             $table->unsignedBigInteger('customer_id');
             $table->timestamps();
         });
+        Schema::create('loyalty_customer_coupons', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('customer_id');
+            $table->unsignedBigInteger('coupon_id');
+            $table->string('is_used')->default('0');
+            $table->timestamp('assigned_at')->nullable();
+            $table->timestamps();
+        });
+        Schema::create('loyalty_customer_referral_codes', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('customer_id');
+            $table->string('referral_number')->unique();
+            $table->boolean('is_used')->default(false);
+            $table->timestamps();
+        });
         Schema::create('loyalty_customer_referral_code_usage_logs', function (Blueprint $table) {
             $table->id();
             $table->unsignedBigInteger('referral_code_id');
@@ -87,6 +102,8 @@ class LoyaltyCustomerDeletionTest extends TestCase
         Schema::dropIfExists('permissions');
         Schema::dropIfExists('roles');
         Schema::dropIfExists('loyalty_customer_referral_code_usage_logs');
+        Schema::dropIfExists('loyalty_customer_referral_codes');
+        Schema::dropIfExists('loyalty_customer_coupons');
         Schema::dropIfExists('loyalty_coupon_usage_logs');
         Schema::dropIfExists('loyalty_customer_email_otps');
         Schema::dropIfExists('loyalty_customer_access_tokens');
@@ -99,6 +116,20 @@ class LoyaltyCustomerDeletionTest extends TestCase
     {
         $this->authenticateAdmin();
         $customerId = $this->createCustomer();
+        DB::table('loyalty_customer_coupons')->insert([
+            'customer_id' => $customerId,
+            'coupon_id' => 1,
+            'is_used' => '0',
+            'assigned_at' => now(),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        DB::table('loyalty_customer_referral_codes')->insert([
+            'customer_id' => $customerId,
+            'referral_number' => 'DELETE-CUSTOMER-CODE',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
         DB::table('loyalty_customer_access_tokens')->insert([
             'customer_id' => $customerId,
             'token_hash' => hash('sha256', 'customer-delete-token'),
@@ -118,56 +149,61 @@ class LoyaltyCustomerDeletionTest extends TestCase
 
         $this->deleteJson("/api/loyalty/customers/{$customerId}")
             ->assertOk()
-            ->assertJsonPath('message', 'Loyalty customer deleted successfully.');
+            ->assertJsonPath('message', 'Loyalty customer and related history deleted successfully.');
 
         $this->assertDatabaseMissing('loyalty_customers', ['id' => $customerId]);
+        $this->assertDatabaseMissing('loyalty_customer_coupons', ['customer_id' => $customerId]);
+        $this->assertDatabaseMissing('loyalty_customer_referral_codes', ['customer_id' => $customerId]);
         $this->assertDatabaseMissing('loyalty_customer_access_tokens', ['customer_id' => $customerId]);
         $this->assertDatabaseMissing('loyalty_customer_email_otps', [
             'email' => 'delete-customer@example.test',
         ]);
     }
 
-    public function test_customer_with_coupon_usage_history_cannot_be_deleted(): void
+    public function test_coupon_usage_history_is_deleted_with_customer(): void
     {
         $this->authenticateAdmin();
         $customerId = $this->createCustomer();
-        DB::table('loyalty_coupon_usage_logs')->insert([
+        $usageId = DB::table('loyalty_coupon_usage_logs')->insertGetId([
             'customer_id' => $customerId,
             'created_at' => now(),
             'updated_at' => now(),
         ]);
 
         $this->deleteJson("/api/loyalty/customers/{$customerId}")
-            ->assertStatus(409)
-            ->assertJsonPath(
-                'message',
-                'Customer has loyalty or referral history and cannot be deleted.'
-            );
+            ->assertOk()
+            ->assertJsonPath('message', 'Loyalty customer and related history deleted successfully.');
 
-        $this->assertDatabaseHas('loyalty_customers', ['id' => $customerId]);
+        $this->assertDatabaseMissing('loyalty_coupon_usage_logs', ['id' => $usageId]);
+        $this->assertDatabaseMissing('loyalty_customers', ['id' => $customerId]);
     }
 
-    public function test_customer_with_referral_usage_history_cannot_be_deleted(): void
+    public function test_referral_usage_history_is_deleted_with_customer(): void
     {
         $this->authenticateAdmin();
         $customerId = $this->createCustomer();
-        DB::table('loyalty_customer_referral_code_usage_logs')->insert([
-            'referral_code_id' => 1,
-            'referrer_customer_id' => 999,
-            'referred_customer_id' => $customerId,
+        $referralCodeId = DB::table('loyalty_customer_referral_codes')->insertGetId([
+            'customer_id' => $customerId,
+            'referral_number' => 'USED-DELETE-CODE',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $usageId = DB::table('loyalty_customer_referral_code_usage_logs')->insertGetId([
+            'referral_code_id' => $referralCodeId,
+            'referrer_customer_id' => $customerId,
+            'referred_customer_id' => 999,
             'used_at' => now(),
             'created_at' => now(),
             'updated_at' => now(),
         ]);
 
         $this->deleteJson("/api/loyalty/customers/{$customerId}")
-            ->assertStatus(409)
-            ->assertJsonPath(
-                'message',
-                'Customer has loyalty or referral history and cannot be deleted.'
-            );
+            ->assertOk()
+            ->assertJsonPath('message', 'Loyalty customer and related history deleted successfully.');
 
-        $this->assertDatabaseHas('loyalty_customers', ['id' => $customerId]);
+        $this->assertDatabaseMissing('loyalty_customer_referral_code_usage_logs', ['id' => $usageId]);
+        $this->assertDatabaseMissing('loyalty_customer_referral_codes', ['id' => $referralCodeId]);
+        $this->assertDatabaseMissing('loyalty_customers', ['id' => $customerId]);
     }
 
     public function test_delete_requires_customer_delete_permission(): void
