@@ -86,6 +86,7 @@ Route::middleware('web')->group(function () {
     Route::post('/loyalty/coupons/assignments', [LoyaltyController::class, 'specificCouponAssignments']);
     Route::get('/loyalty/coupons-used/options', [LoyaltyController::class, 'customerCouponReportOptions']);
     Route::post('/loyalty/coupons-used/data', [LoyaltyController::class, 'customerCouponReportData']);
+    Route::post('/loyalty/fuel-used/data', [LoyaltyController::class, 'fuelUsedReportData']);
 });
 Route::post('/loyalty/customers/{customerId}/coupons/assign', [LoyaltyController::class, 'assignSpecificCoupon'])->whereNumber('customerId');
 Route::get('/loyalty/customers', [LoyaltyController::class, 'customers']);

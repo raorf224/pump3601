@@ -76,6 +76,13 @@ class LoyaltyCustomerDeletionTest extends TestCase
             $table->timestamp('used_at')->nullable();
             $table->timestamps();
         });
+        Schema::create('fuel_used', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('customer_id');
+            $table->integer('product_id');
+            $table->decimal('liters_consumed', 12, 2);
+            $table->timestamp('created_at')->nullable();
+        });
         Schema::create('roles', function (Blueprint $table) {
             $table->id();
             $table->string('name');
@@ -101,6 +108,7 @@ class LoyaltyCustomerDeletionTest extends TestCase
         Schema::dropIfExists('role_has_permissions');
         Schema::dropIfExists('permissions');
         Schema::dropIfExists('roles');
+        Schema::dropIfExists('fuel_used');
         Schema::dropIfExists('loyalty_customer_referral_code_usage_logs');
         Schema::dropIfExists('loyalty_customer_referral_codes');
         Schema::dropIfExists('loyalty_customer_coupons');
@@ -116,6 +124,12 @@ class LoyaltyCustomerDeletionTest extends TestCase
     {
         $this->authenticateAdmin();
         $customerId = $this->createCustomer();
+        DB::table('fuel_used')->insert([
+            'customer_id' => $customerId,
+            'product_id' => 1,
+            'liters_consumed' => 10,
+            'created_at' => now(),
+        ]);
         DB::table('loyalty_customer_coupons')->insert([
             'customer_id' => $customerId,
             'coupon_id' => 1,
@@ -154,6 +168,7 @@ class LoyaltyCustomerDeletionTest extends TestCase
         $this->assertDatabaseMissing('loyalty_customers', ['id' => $customerId]);
         $this->assertDatabaseMissing('loyalty_customer_coupons', ['customer_id' => $customerId]);
         $this->assertDatabaseMissing('loyalty_customer_referral_codes', ['customer_id' => $customerId]);
+        $this->assertDatabaseMissing('fuel_used', ['customer_id' => $customerId]);
         $this->assertDatabaseMissing('loyalty_customer_access_tokens', ['customer_id' => $customerId]);
         $this->assertDatabaseMissing('loyalty_customer_email_otps', [
             'email' => 'delete-customer@example.test',

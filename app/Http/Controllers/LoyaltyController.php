@@ -151,6 +151,84 @@ class LoyaltyController extends Controller
         ]);
     }
 
+    public function fuelUsedReportData(Request $request): JsonResponse
+    {
+        $this->authorizeLoyaltyPermission($request, 'read', 'loyalty_coupon_assignments');
+
+        $validated = $request->validate([
+            'report_type' => ['required', 'in:assigned,used'],
+            'customer_id' => ['nullable', 'integer', 'exists:loyalty_customers,id'],
+            'from' => ['nullable', 'date_format:Y-m-d'],
+            'to' => ['nullable', 'date_format:Y-m-d'],
+        ]);
+
+        if (
+            !empty($validated['from'])
+            && !empty($validated['to'])
+            && $validated['to'] < $validated['from']
+        ) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'to' => ['The to date must be on or after the from date.'],
+            ]);
+        }
+
+        if ($validated['report_type'] === 'assigned') {
+            $fuelData = DB::table('fuel_discount_assignments as assignment')
+                ->join('loyalty_customers as customer', 'customer.id', '=', 'assignment.customer_id')
+                ->join('fuel_discount as discount', 'discount.id', '=', 'assignment.fuel_discount_id')
+                ->when($validated['customer_id'] ?? null, function ($query, $customerId) {
+                    $query->where('assignment.customer_id', $customerId);
+                })
+                ->when($validated['from'] ?? null, function ($query, $from) {
+                    $query->whereDate('assignment.created_at', '>=', $from);
+                })
+                ->when($validated['to'] ?? null, function ($query, $to) {
+                    $query->whereDate('assignment.created_at', '<=', $to);
+                })
+                ->select([
+                    'assignment.customer_id',
+                    'customer.name as customer_name',
+                    'assignment.fuel_discount_id',
+                    'discount.discountqty',
+                    'discount.discount_rate_per_liter',
+                    'discount.status as discount_status',
+                    'assignment.qty_assigned',
+                    'assignment.qty_used',
+                    'assignment.created_at as assigned_at',
+                ])
+                ->orderByDesc('assignment.created_at')
+                ->orderByDesc('assignment.id')
+                ->get();
+        } else {
+            $fuelData = DB::table('fuel_used as usage')
+                ->join('loyalty_customers as customer', 'customer.id', '=', 'usage.customer_id')
+                ->leftJoin('products as product', 'product.id', '=', 'usage.product_id')
+                ->when($validated['customer_id'] ?? null, function ($query, $customerId) {
+                    $query->where('usage.customer_id', $customerId);
+                })
+                ->when($validated['from'] ?? null, function ($query, $from) {
+                    $query->whereDate('usage.created_at', '>=', $from);
+                })
+                ->when($validated['to'] ?? null, function ($query, $to) {
+                    $query->whereDate('usage.created_at', '<=', $to);
+                })
+                ->select([
+                    'usage.id as usage_id',
+                    'usage.customer_id',
+                    'customer.name as customer_name',
+                    'usage.product_id',
+                    'product.name as product_name',
+                    'usage.liters_consumed',
+                    'usage.created_at as used_at',
+                ])
+                ->orderByDesc('usage.created_at')
+                ->orderByDesc('usage.id')
+                ->get();
+        }
+
+        return response()->json(['data' => $fuelData]);
+    }
+
     public function couponAssignmentOptions(Request $request): JsonResponse
     {
         $this->authorizeLoyaltyPermission($request, 'read', 'loyalty_coupon_assignments');
@@ -1057,6 +1135,9 @@ class LoyaltyController extends Controller
             DB::table('loyalty_customer_coupons')
                 ->where('customer_id', $id)
                 ->delete();
+            DB::table('fuel_used')
+                ->where('customer_id', $id)
+                ->delete();
             DB::table('loyalty_customer_referral_codes')
                 ->where('customer_id', $id)
                 ->delete();
@@ -1793,6 +1874,25 @@ class LoyaltyController extends Controller
                                 'coupon_id' => $couponId,
                                 'is_used' => '0',
                                 'assigned_at' => $now,
+                                'created_at' => $now,
+                                'updated_at' => $now,
+                            ];
+                        })->all()
+                    );
+                }
+
+                $fuelDiscounts = DB::table('fuel_discount')
+                    ->where('status', 'active')
+                    ->get(['id', 'discountqty']);
+
+                if ($fuelDiscounts->isNotEmpty()) {
+                    DB::table('fuel_discount_assignments')->insert(
+                        $fuelDiscounts->map(function ($fuelDiscount) use ($customerId, $now) {
+                            return [
+                                'customer_id' => $customerId,
+                                'fuel_discount_id' => $fuelDiscount->id,
+                                'qty_assigned' => $fuelDiscount->discountqty,
+                                'qty_used' => 0,
                                 'created_at' => $now,
                                 'updated_at' => $now,
                             ];

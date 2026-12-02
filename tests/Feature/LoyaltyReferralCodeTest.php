@@ -89,6 +89,22 @@ class LoyaltyReferralCodeTest extends TestCase
             $table->timestamp('assigned_at');
             $table->timestamps();
         });
+        Schema::create('fuel_discount', function (Blueprint $table) {
+            $table->increments('id');
+            $table->decimal('discountqty', 12, 2);
+            $table->decimal('discount_rate_per_liter', 12, 2);
+            $table->string('status');
+            $table->timestamps();
+        });
+        Schema::create('fuel_discount_assignments', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('customer_id');
+            $table->unsignedInteger('fuel_discount_id');
+            $table->decimal('qty_assigned', 12, 2);
+            $table->decimal('qty_used', 12, 2)->default(0);
+            $table->timestamps();
+            $table->unique(['customer_id', 'fuel_discount_id']);
+        });
 
         Mail::fake();
     }
@@ -99,6 +115,8 @@ class LoyaltyReferralCodeTest extends TestCase
         Schema::dropIfExists('permissions');
         Schema::dropIfExists('roles');
         Schema::dropIfExists('loyalty_customer_coupons');
+        Schema::dropIfExists('fuel_discount_assignments');
+        Schema::dropIfExists('fuel_discount');
         Schema::dropIfExists('coupons');
         Schema::dropIfExists('loyalty_customer_referral_code_usage_logs');
         Schema::dropIfExists('loyalty_customer_referral_codes');
@@ -366,6 +384,21 @@ class LoyaltyReferralCodeTest extends TestCase
         $user->exists = true;
         $this->actingAs($user);
 
+        $activeFuelDiscountId = DB::table('fuel_discount')->insertGetId([
+            'discountqty' => 15,
+            'discount_rate_per_liter' => 2,
+            'status' => 'active',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        DB::table('fuel_discount')->insert([
+            'discountqty' => 25,
+            'discount_rate_per_liter' => 3,
+            'status' => 'inactive',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
         $email = 'dashboard-customer@example.test';
         $this->postJson('/api/loyalty/customers', [
             'player_id' => 'dashboard-player',
@@ -395,6 +428,14 @@ class LoyaltyReferralCodeTest extends TestCase
             'email' => $email,
             'is_verified' => true,
         ]);
+        $customerId = DB::table('loyalty_customers')->where('email', $email)->value('id');
+        $this->assertDatabaseHas('fuel_discount_assignments', [
+            'customer_id' => $customerId,
+            'fuel_discount_id' => $activeFuelDiscountId,
+            'qty_assigned' => 15,
+            'qty_used' => 0,
+        ]);
+        $this->assertDatabaseCount('fuel_discount_assignments', 1);
     }
 
     public function test_customer_can_reset_password_with_email_phone_and_otp(): void
