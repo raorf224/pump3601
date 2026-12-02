@@ -1,0 +1,232 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\User;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Tests\TestCase;
+
+class LoyaltyCustomerDeletionTest extends TestCase
+{
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        Schema::create('loyalty_customers', function (Blueprint $table) {
+            $table->id();
+            $table->string('player_id')->unique();
+            $table->string('name');
+            $table->string('phone')->unique();
+            $table->string('email')->unique();
+            $table->boolean('is_verified')->default(true);
+            $table->string('company')->nullable();
+            $table->string('password');
+            $table->string('device_id')->unique();
+            $table->string('type');
+            $table->string('referral_number')->nullable();
+            $table->string('status');
+            $table->timestamps();
+        });
+        Schema::create('loyalty_customer_access_tokens', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('customer_id')->index();
+            $table->char('token_hash', 64)->unique();
+            $table->string('name')->nullable();
+            $table->timestamp('last_used_at')->nullable();
+            $table->timestamp('expires_at')->nullable();
+            $table->timestamps();
+        });
+        Schema::create('loyalty_customer_email_otps', function (Blueprint $table) {
+            $table->id();
+            $table->string('email');
+            $table->char('otp', 4);
+            $table->string('purpose')->default('email_verification');
+            $table->boolean('is_used')->default(false);
+            $table->boolean('is_expired')->default(false);
+            $table->longText('registration_data')->nullable();
+            $table->timestamps();
+        });
+        Schema::create('loyalty_coupon_usage_logs', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('customer_id');
+            $table->timestamps();
+        });
+        Schema::create('loyalty_customer_referral_code_usage_logs', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('referral_code_id');
+            $table->unsignedBigInteger('referrer_customer_id');
+            $table->unsignedBigInteger('referred_customer_id');
+            $table->timestamp('used_at')->nullable();
+            $table->timestamps();
+        });
+        Schema::create('roles', function (Blueprint $table) {
+            $table->id();
+            $table->string('name');
+            $table->string('guard_name');
+        });
+        Schema::create('permissions', function (Blueprint $table) {
+            $table->id();
+            $table->string('name');
+            $table->string('guard_name');
+        });
+        Schema::create('role_has_permissions', function (Blueprint $table) {
+            $table->unsignedBigInteger('role_id');
+            $table->unsignedBigInteger('permission_id');
+            $table->boolean('create')->default(false);
+            $table->boolean('read')->default(false);
+            $table->boolean('update')->default(false);
+            $table->boolean('delete')->default(false);
+        });
+    }
+
+    protected function tearDown(): void
+    {
+        Schema::dropIfExists('role_has_permissions');
+        Schema::dropIfExists('permissions');
+        Schema::dropIfExists('roles');
+        Schema::dropIfExists('loyalty_customer_referral_code_usage_logs');
+        Schema::dropIfExists('loyalty_coupon_usage_logs');
+        Schema::dropIfExists('loyalty_customer_email_otps');
+        Schema::dropIfExists('loyalty_customer_access_tokens');
+        Schema::dropIfExists('loyalty_customers');
+
+        parent::tearDown();
+    }
+
+    public function test_admin_can_delete_customer_and_revoke_customer_credentials(): void
+    {
+        $this->authenticateAdmin();
+        $customerId = $this->createCustomer();
+        DB::table('loyalty_customer_access_tokens')->insert([
+            'customer_id' => $customerId,
+            'token_hash' => hash('sha256', 'customer-delete-token'),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        DB::table('loyalty_customer_email_otps')->insert([
+            'email' => 'delete-customer@example.test',
+            'otp' => '1234',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $this->getJson('/api/loyalty/customers')
+            ->assertOk()
+            ->assertJsonPath('can_delete', true);
+
+        $this->deleteJson("/api/loyalty/customers/{$customerId}")
+            ->assertOk()
+            ->assertJsonPath('message', 'Loyalty customer deleted successfully.');
+
+        $this->assertDatabaseMissing('loyalty_customers', ['id' => $customerId]);
+        $this->assertDatabaseMissing('loyalty_customer_access_tokens', ['customer_id' => $customerId]);
+        $this->assertDatabaseMissing('loyalty_customer_email_otps', [
+            'email' => 'delete-customer@example.test',
+        ]);
+    }
+
+    public function test_customer_with_coupon_usage_history_cannot_be_deleted(): void
+    {
+        $this->authenticateAdmin();
+        $customerId = $this->createCustomer();
+        DB::table('loyalty_coupon_usage_logs')->insert([
+            'customer_id' => $customerId,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $this->deleteJson("/api/loyalty/customers/{$customerId}")
+            ->assertStatus(409)
+            ->assertJsonPath(
+                'message',
+                'Customer has loyalty or referral history and cannot be deleted.'
+            );
+
+        $this->assertDatabaseHas('loyalty_customers', ['id' => $customerId]);
+    }
+
+    public function test_customer_with_referral_usage_history_cannot_be_deleted(): void
+    {
+        $this->authenticateAdmin();
+        $customerId = $this->createCustomer();
+        DB::table('loyalty_customer_referral_code_usage_logs')->insert([
+            'referral_code_id' => 1,
+            'referrer_customer_id' => 999,
+            'referred_customer_id' => $customerId,
+            'used_at' => now(),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $this->deleteJson("/api/loyalty/customers/{$customerId}")
+            ->assertStatus(409)
+            ->assertJsonPath(
+                'message',
+                'Customer has loyalty or referral history and cannot be deleted.'
+            );
+
+        $this->assertDatabaseHas('loyalty_customers', ['id' => $customerId]);
+    }
+
+    public function test_delete_requires_customer_delete_permission(): void
+    {
+        $this->authenticateAdmin(false);
+        $customerId = $this->createCustomer();
+
+        $this->deleteJson("/api/loyalty/customers/{$customerId}")
+            ->assertForbidden();
+
+        $this->assertDatabaseHas('loyalty_customers', ['id' => $customerId]);
+    }
+
+    private function createCustomer(): int
+    {
+        return DB::table('loyalty_customers')->insertGetId([
+            'player_id' => 'delete-player',
+            'name' => 'Delete Customer',
+            'phone' => '03000000000',
+            'email' => 'delete-customer@example.test',
+            'password' => 'hashed-password',
+            'device_id' => 'delete-device',
+            'type' => 'new',
+            'status' => 'active',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+    }
+
+    private function authenticateAdmin(bool $canDelete = true): void
+    {
+        DB::table('roles')->insert([
+            'id' => 1,
+            'name' => 'admin',
+            'guard_name' => 'web',
+        ]);
+        DB::table('permissions')->insert([
+            'id' => 1,
+            'name' => 'loyalty_customers',
+            'guard_name' => 'web',
+        ]);
+        DB::table('role_has_permissions')->insert([
+            'role_id' => 1,
+            'permission_id' => 1,
+            'create' => true,
+            'read' => true,
+            'update' => true,
+            'delete' => $canDelete,
+        ]);
+
+        $user = new User();
+        $user->forceFill([
+            'id' => 1,
+            'email' => 'customer-delete-admin@example.test',
+            'full_name' => 'Customer Delete Admin',
+            'role' => 'admin',
+        ]);
+        $user->exists = true;
+
+        $this->actingAs($user);
+    }
+}

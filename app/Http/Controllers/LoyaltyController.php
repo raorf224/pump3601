@@ -648,6 +648,78 @@ class LoyaltyController extends Controller
         return response()->json(['message' => 'Coupon status updated successfully.']);
     }
 
+    public function fuelDiscounts(Request $request): JsonResponse
+    {
+        $this->authorizeLoyaltyPermission($request, 'read');
+
+        return response()->json([
+            'data' => DB::table('fuel_discount')->orderByDesc('id')->get(),
+            'can_create' => $this->hasLoyaltyPermission($request, 'create'),
+            'can_update' => $this->hasLoyaltyPermission($request, 'update'),
+        ]);
+    }
+
+    public function storeFuelDiscount(Request $request): JsonResponse
+    {
+        $this->authorizeLoyaltyPermission($request, 'create');
+        $validated = $this->validateFuelDiscount($request);
+        $now = now();
+
+        $id = DB::table('fuel_discount')->insertGetId([
+            'discountqty' => $validated['discountqty'],
+            'discount_rate_per_liter' => $validated['discount_rate_per_liter'],
+            'status' => 'active',
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+
+        return response()->json([
+            'message' => 'Fuel coupon created successfully.',
+            'data' => DB::table('fuel_discount')->where('id', $id)->first(),
+        ], 201);
+    }
+
+    public function updateFuelDiscount(Request $request, string $id): JsonResponse
+    {
+        $this->authorizeLoyaltyPermission($request, 'update');
+        $validated = $this->validateFuelDiscount($request);
+        $discount = DB::table('fuel_discount')->where('id', (int) $id);
+        abort_unless($discount->exists(), 404, 'Fuel coupon not found.');
+
+        $discount->update([
+            'discountqty' => $validated['discountqty'],
+            'discount_rate_per_liter' => $validated['discount_rate_per_liter'],
+            'updated_at' => now(),
+        ]);
+
+        return response()->json(['message' => 'Fuel coupon updated successfully.']);
+    }
+
+    public function updateFuelDiscountStatus(Request $request, string $id): JsonResponse
+    {
+        $this->authorizeLoyaltyPermission($request, 'update');
+        $validated = $request->validate([
+            'status' => ['required', 'in:active,inactive'],
+        ]);
+        $discount = DB::table('fuel_discount')->where('id', (int) $id);
+        abort_unless($discount->exists(), 404, 'Fuel coupon not found.');
+
+        $discount->update([
+            'status' => $validated['status'],
+            'updated_at' => now(),
+        ]);
+
+        return response()->json(['message' => 'Fuel coupon status updated successfully.']);
+    }
+
+    private function validateFuelDiscount(Request $request): array
+    {
+        return $request->validate([
+            'discountqty' => ['required', 'numeric', 'gt:0', 'max:9999999999.99'],
+            'discount_rate_per_liter' => ['required', 'numeric', 'gt:0', 'max:9999999999.99'],
+        ]);
+    }
+
     public function customers(Request $request): JsonResponse
     {
         $this->authorizeLoyaltyPermission($request, 'read', 'loyalty_customers');
@@ -675,6 +747,7 @@ class LoyaltyController extends Controller
             'data' => $customers,
             'can_create' => $this->hasLoyaltyPermission($request, 'create', 'loyalty_customers'),
             'can_update' => $this->hasLoyaltyPermission($request, 'update', 'loyalty_customers'),
+            'can_delete' => $this->hasLoyaltyPermission($request, 'delete', 'loyalty_customers'),
         ]);
     }
 
@@ -949,6 +1022,44 @@ class LoyaltyController extends Controller
         ]);
 
         return response()->json(['message' => 'Customer status updated successfully.']);
+    }
+
+    public function deleteCustomer(Request $request, string $id): JsonResponse
+    {
+        $id = (int) $id;
+        $this->authorizeLoyaltyPermission($request, 'delete', 'loyalty_customers');
+
+        DB::transaction(function () use ($id) {
+            $customer = DB::table('loyalty_customers')
+                ->where('id', $id)
+                ->lockForUpdate()
+                ->first(['id', 'email']);
+            abort_unless($customer !== null, 404, 'Customer not found.');
+
+            $hasCouponUsage = DB::table('loyalty_coupon_usage_logs')
+                ->where('customer_id', $id)
+                ->exists();
+            $hasReferralUsage = DB::table('loyalty_customer_referral_code_usage_logs')
+                ->where('referrer_customer_id', $id)
+                ->orWhere('referred_customer_id', $id)
+                ->exists();
+
+            abort_if(
+                $hasCouponUsage || $hasReferralUsage,
+                409,
+                'Customer has loyalty or referral history and cannot be deleted.'
+            );
+
+            DB::table('loyalty_customer_access_tokens')
+                ->where('customer_id', $id)
+                ->delete();
+            DB::table('loyalty_customer_email_otps')
+                ->where('email', $customer->email)
+                ->delete();
+            DB::table('loyalty_customers')->where('id', $id)->delete();
+        });
+
+        return response()->json(['message' => 'Loyalty customer deleted successfully.']);
     }
 
     public function assignSpecificCoupon(Request $request, string $customerId): JsonResponse
@@ -1915,7 +2026,7 @@ class LoyaltyController extends Controller
         string $permission = 'loyalty_coupons'
     ): bool {
         $user = $request->user();
-        if (!$user || !in_array($action, ['read', 'create', 'update'], true)) {
+        if (!$user || !in_array($action, ['read', 'create', 'update', 'delete'], true)) {
             return false;
         }
 

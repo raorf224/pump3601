@@ -64,6 +64,12 @@ Route::get('/loyalty/coupons', [LoyaltyController::class, 'coupons']);
 Route::post('/loyalty/coupons', [LoyaltyController::class, 'storeCoupon']);
 Route::put('/loyalty/coupons/{id}', [LoyaltyController::class, 'updateCoupon'])->whereNumber('id');
 Route::patch('/loyalty/coupons/{id}/status', [LoyaltyController::class, 'updateCouponStatus'])->whereNumber('id');
+Route::get('/loyalty/fuel-discounts', [LoyaltyController::class, 'fuelDiscounts']);
+Route::post('/loyalty/fuel-discounts', [LoyaltyController::class, 'storeFuelDiscount']);
+Route::put('/loyalty/fuel-discounts/{id}', [LoyaltyController::class, 'updateFuelDiscount'])
+    ->whereNumber('id');
+Route::patch('/loyalty/fuel-discounts/{id}/status', [LoyaltyController::class, 'updateFuelDiscountStatus'])
+    ->whereNumber('id');
 Route::get('/loyalty/banners', [LoyaltyController::class, 'activeBanners']);
 Route::middleware('web')->group(function () {
     Route::get('/loyalty/banners/manage', [LoyaltyController::class, 'manageBanners']);
@@ -88,6 +94,7 @@ Route::get('/loyalty/customers/page', [LoyaltyController::class, 'customerPage']
 Route::get('/loyalty/customers/{id}', [LoyaltyController::class, 'customer'])->whereNumber('id');
 Route::put('/loyalty/customers/{id}', [LoyaltyController::class, 'updateCustomer'])->whereNumber('id');
 Route::patch('/loyalty/customers/{id}/status', [LoyaltyController::class, 'updateCustomerStatus'])->whereNumber('id');
+Route::delete('/loyalty/customers/{id}', [LoyaltyController::class, 'deleteCustomer'])->whereNumber('id');
 Route::post('/loyalty/customers/register', [LoyaltyController::class, 'registerCustomer']);
 Route::post('/loyalty/customers/verify-email', [LoyaltyController::class, 'verifyCustomerEmail'])
     ->middleware('throttle:10,1');

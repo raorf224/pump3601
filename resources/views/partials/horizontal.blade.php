@@ -157,7 +157,7 @@
                         </a>
                     </li>
                     <li class="pe-slide">
-                        <a href="{{ url('api/loyalty/customers/page') }}" data-page="loyalty_customers" class="pe-nav-link">
+                        <a href="{{ url('loyalty-customers') }}" data-page="loyalty_customers" class="pe-nav-link">
                             <i class="bi bi-people pe-nav-icon"></i>
                             <span class="pe-nav-content">Customers</span>
                         </a>

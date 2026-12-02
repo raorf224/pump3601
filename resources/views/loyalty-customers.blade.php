@@ -152,6 +152,7 @@
     const customerOtpInput = document.getElementById('customerOtp');
     const resendCustomerOtpButton = document.getElementById('resendCustomerOtpButton');
     let canUpdateCustomers = false;
+    let canDeleteCustomers = false;
     let pendingCustomerEmail = null;
 
     function appendCustomerCell(row, text) {
@@ -235,6 +236,30 @@
         }
     }
 
+    async function deleteCustomer(customer) {
+        if (!window.confirm(`Permanently delete loyalty customer "${customer.name}"?`)) {
+            return;
+        }
+
+        customerMessage.className = 'alert d-none';
+        try {
+            const response = await fetch(`${customersApiUrl}/${customer.id}`, {
+                method: 'DELETE',
+                headers: { 'Accept': 'application/json' },
+                credentials: 'same-origin'
+            });
+            const result = await response.json();
+            if (!response.ok) {
+                throw new Error(result.message || 'Could not delete loyalty customer.');
+            }
+
+            showCustomerMessage(result.message, 'success');
+            await loadCustomers();
+        } catch (error) {
+            showCustomerMessage(error.message, 'danger');
+        }
+    }
+
     async function loadCustomers() {
         try {
             const response = await fetch(customersApiUrl, {
@@ -248,6 +273,7 @@
 
             customerCreateButton.classList.toggle('d-none', result.can_create !== true);
             canUpdateCustomers = result.can_update === true;
+            canDeleteCustomers = result.can_delete === true;
             customersTableBody.replaceChildren();
 
             if (!result.data.length) {
@@ -269,8 +295,19 @@
                     editButton.innerHTML = '<i class="bi bi-pencil-square me-1"></i>Edit';
                     editButton.addEventListener('click', () => editCustomer(customer.id));
                     actionsCell.appendChild(editButton);
-                } else {
+                }
+                if (canDeleteCustomers) {
+                    const deleteButton = document.createElement('button');
+                    deleteButton.type = 'button';
+                    deleteButton.className = 'btn btn-sm btn-outline-danger';
+                    deleteButton.innerHTML = '<i class="bi bi-trash me-1"></i>Delete';
+                    deleteButton.addEventListener('click', () => deleteCustomer(customer));
+                    actionsCell.appendChild(deleteButton);
+                }
+                if (!canUpdateCustomers && !canDeleteCustomers) {
                     actionsCell.textContent = '—';
+                } else {
+                    actionsCell.classList.add('d-flex', 'gap-1', 'flex-wrap');
                 }
                 row.appendChild(actionsCell);
 
