@@ -1138,6 +1138,12 @@ class LoyaltyController extends Controller
             DB::table('fuel_used')
                 ->where('customer_id', $id)
                 ->delete();
+            DB::table('request_for_discount')
+                ->where('customer_id', $id)
+                ->delete();
+            DB::table('fuel_discount_assignments')
+                ->where('customer_id', $id)
+                ->delete();
             DB::table('loyalty_customer_referral_codes')
                 ->where('customer_id', $id)
                 ->delete();
@@ -1427,6 +1433,114 @@ class LoyaltyController extends Controller
         ]);
     }
 
+    public function requestFuelDiscount(Request $request, string $id): JsonResponse
+    {
+        $customerId = (int) $id;
+        abort_unless(
+            $this->authenticatedLoyaltyCustomerId($request) === $customerId,
+            401,
+            'Unauthenticated customer session.'
+        );
+
+        $customer = DB::table('loyalty_customers')
+            ->where('id', $customerId)
+            ->where('status', 'active')
+            ->first(['id', 'name']);
+        abort_unless($customer !== null, 401, 'Customer session is no longer valid.');
+
+        return DB::transaction(function () use ($customer, $customerId) {
+            DB::table('loyalty_customers')
+                ->where('id', $customerId)
+                ->lockForUpdate()
+                ->first(['id']);
+
+            $assignment = DB::table('fuel_discount_assignments as assignment')
+                ->join('fuel_discount as discount', 'discount.id', '=', 'assignment.fuel_discount_id')
+                ->where('assignment.customer_id', $customerId)
+                ->where('discount.status', 'active')
+                ->whereColumn('assignment.qty_used', '<', 'assignment.qty_assigned')
+                ->orderBy('assignment.id')
+                ->lockForUpdate()
+                ->first([
+                    'assignment.fuel_discount_id',
+                    'assignment.qty_assigned',
+                    'assignment.qty_used',
+                    'discount.discount_rate_per_liter',
+                ]);
+
+            abort_unless(
+                $assignment !== null,
+                422,
+                'No active assigned fuel discount with remaining quantity was found.'
+            );
+
+            $fuelDiscountId = (int) $assignment->fuel_discount_id;
+            $remainingQuantity = round(
+                (float) $assignment->qty_assigned - (float) $assignment->qty_used,
+                2
+            );
+            abort_if($remainingQuantity <= 0, 422, 'No fuel discount quantity remains.');
+
+            $now = now();
+            DB::table('request_for_discount')
+                ->where('customer_id', $customerId)
+                ->where('fuel_discount_id', $fuelDiscountId)
+                ->where('is_expire', false)
+                ->where('expires_at', '<=', $now)
+                ->update([
+                    'is_expire' => true,
+                    'expired_at' => DB::raw('expires_at'),
+                ]);
+
+            $fuelRequest = DB::table('request_for_discount')
+                ->where('customer_id', $customerId)
+                ->where('fuel_discount_id', $fuelDiscountId)
+                ->where('is_expire', false)
+                ->where('expires_at', '>', $now)
+                ->lockForUpdate()
+                ->first();
+
+            $created = false;
+            if (!$fuelRequest) {
+                $requestId = DB::table('request_for_discount')->insertGetId([
+                    'fuel_discount_id' => $fuelDiscountId,
+                    'customer_id' => $customerId,
+                    'is_expire' => false,
+                    'created_at' => $now,
+                    'expired_at' => null,
+                    'expires_at' => $now->copy()->addMinutes(5),
+                ]);
+                $fuelRequest = DB::table('request_for_discount')
+                    ->where('id', $requestId)
+                    ->first();
+                $created = true;
+            }
+
+            $requestData = [
+                'request_id' => (int) $fuelRequest->id,
+                'fuel_discount_id' => (int) $fuelRequest->fuel_discount_id,
+                'customer_id' => $customerId,
+                'customer_name' => $customer->name,
+                'qty_assigned' => (float) $assignment->qty_assigned,
+                'qty_used' => (float) $assignment->qty_used,
+                'qty_remaining' => $remainingQuantity,
+                'discount_rate_per_liter' => (float) $assignment->discount_rate_per_liter,
+                'request_created_at' => $fuelRequest->created_at,
+                'expires_at' => $fuelRequest->expires_at,
+                'is_expire' => (bool) $fuelRequest->is_expire,
+            ];
+            $requestData['qr_payload'] = $this->fuelDiscountRequestQrPayload($fuelRequest);
+
+            return response()->json([
+                'success' => true,
+                'message' => $created
+                    ? 'Fuel discount request created. Show this QR code to the dealer within 5 minutes.'
+                    : 'An active fuel discount request already exists.',
+                'data' => $requestData,
+            ], $created ? 201 : 200);
+        });
+    }
+
     public function loginCustomer(Request $request): JsonResponse
     {
         $validated = $request->validate([
@@ -1701,6 +1815,28 @@ class LoyaltyController extends Controller
 
         $sessionCustomerId = (int) $request->session()->get('loyalty_customer_id');
         return $sessionCustomerId > 0 ? $sessionCustomerId : null;
+    }
+
+    private function fuelDiscountRequestQrPayload(object $fuelRequest): string
+    {
+        $requestId = (int) $fuelRequest->id;
+        $customerId = (int) $fuelRequest->customer_id;
+        $fuelDiscountId = (int) $fuelRequest->fuel_discount_id;
+        $expiresAt = (string) $fuelRequest->expires_at;
+        $signatureData = implode('|', [
+            $requestId,
+            $customerId,
+            $fuelDiscountId,
+            $expiresAt,
+        ]);
+
+        return json_encode([
+            'request_id' => $requestId,
+            'customer_id' => $customerId,
+            'fuel_discount_id' => $fuelDiscountId,
+            'expires_at' => $expiresAt,
+            'signature' => hash_hmac('sha256', $signatureData, (string) config('app.key')),
+        ], JSON_THROW_ON_ERROR);
     }
 
     private function revokePresentedCustomerToken(Request $request): void

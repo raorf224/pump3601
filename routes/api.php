@@ -114,6 +114,8 @@ Route::get('/loyalty/customers/{id}/referral-history', [LoyaltyController::class
 Route::post('/loyalty/customers/{id}/details', [LoyaltyController::class, 'customerDetailsForApp'])->whereNumber('id');
 Route::get('/loyalty/customers/{id}/coupons', [LoyaltyController::class, 'customerCouponsForApp'])->whereNumber('id');
 Route::get('/loyalty/customers/{id}/coupon-usage-history', [LoyaltyController::class, 'customerCouponUsageHistory'])->whereNumber('id');
+Route::post('/loyalty/customers/{id}/fuel-discount-requests', [LoyaltyController::class, 'requestFuelDiscount'])
+    ->whereNumber('id');
 Route::put('/loyalty/customers/{id}/password', [LoyaltyController::class, 'changeCustomerPassword'])->whereNumber('id');
 Route::post('/loyalty/lubes', [LoyaltyController::class, 'storeLubeSaleWithCoupon']);
 Route::put('/loyalty/lubes/{id}/payment-status', [LoyaltyController::class, 'payLoyaltyLubeSale'])

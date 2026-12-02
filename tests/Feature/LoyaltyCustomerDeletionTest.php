@@ -35,7 +35,7 @@ class LoyaltyCustomerDeletionTest extends TestCase
             $table->char('token_hash', 64)->unique();
             $table->string('name')->nullable();
             $table->timestamp('last_used_at')->nullable();
-            $table->timestamp('expires_at')->nullable();
+            $table->dateTime('expires_at')->nullable();
             $table->timestamps();
         });
         Schema::create('loyalty_customer_email_otps', function (Blueprint $table) {
@@ -83,6 +83,20 @@ class LoyaltyCustomerDeletionTest extends TestCase
             $table->decimal('liters_consumed', 12, 2);
             $table->timestamp('created_at')->nullable();
         });
+        Schema::create('fuel_discount_assignments', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('customer_id');
+            $table->unsignedInteger('fuel_discount_id');
+        });
+        Schema::create('request_for_discount', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedInteger('fuel_discount_id');
+            $table->unsignedBigInteger('customer_id');
+            $table->boolean('is_expire')->default(false);
+            $table->timestamp('created_at')->nullable();
+            $table->timestamp('expired_at')->nullable();
+            $table->timestamp('expires_at')->nullable();
+        });
         Schema::create('roles', function (Blueprint $table) {
             $table->id();
             $table->string('name');
@@ -108,6 +122,8 @@ class LoyaltyCustomerDeletionTest extends TestCase
         Schema::dropIfExists('role_has_permissions');
         Schema::dropIfExists('permissions');
         Schema::dropIfExists('roles');
+        Schema::dropIfExists('request_for_discount');
+        Schema::dropIfExists('fuel_discount_assignments');
         Schema::dropIfExists('fuel_used');
         Schema::dropIfExists('loyalty_customer_referral_code_usage_logs');
         Schema::dropIfExists('loyalty_customer_referral_codes');
@@ -129,6 +145,17 @@ class LoyaltyCustomerDeletionTest extends TestCase
             'product_id' => 1,
             'liters_consumed' => 10,
             'created_at' => now(),
+        ]);
+        DB::table('fuel_discount_assignments')->insert([
+            'customer_id' => $customerId,
+            'fuel_discount_id' => 1,
+        ]);
+        DB::table('request_for_discount')->insert([
+            'fuel_discount_id' => 1,
+            'customer_id' => $customerId,
+            'is_expire' => false,
+            'created_at' => now(),
+            'expires_at' => now()->addMinutes(5),
         ]);
         DB::table('loyalty_customer_coupons')->insert([
             'customer_id' => $customerId,
@@ -169,6 +196,8 @@ class LoyaltyCustomerDeletionTest extends TestCase
         $this->assertDatabaseMissing('loyalty_customer_coupons', ['customer_id' => $customerId]);
         $this->assertDatabaseMissing('loyalty_customer_referral_codes', ['customer_id' => $customerId]);
         $this->assertDatabaseMissing('fuel_used', ['customer_id' => $customerId]);
+        $this->assertDatabaseMissing('fuel_discount_assignments', ['customer_id' => $customerId]);
+        $this->assertDatabaseMissing('request_for_discount', ['customer_id' => $customerId]);
         $this->assertDatabaseMissing('loyalty_customer_access_tokens', ['customer_id' => $customerId]);
         $this->assertDatabaseMissing('loyalty_customer_email_otps', [
             'email' => 'delete-customer@example.test',
