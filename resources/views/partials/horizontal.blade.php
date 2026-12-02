@@ -151,7 +151,7 @@
                         </a>
                     </li>
                     <li class="pe-slide">
-                        <a href="{{ url('fuel-used') }}" data-page="coupons_used" class="pe-nav-link">
+                        <a href="{{ url('fuel-used') }}" data-page="fuel_used" class="pe-nav-link">
                             <i class="bi bi-fuel-pump pe-nav-icon"></i>
                             <span class="pe-nav-content">Fuel Coupons</span>
                         </a>

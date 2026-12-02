@@ -52,7 +52,7 @@ class DashboardController extends Controller
                 'loyalty-customers' => 'loyalty_customers',
                 'loyalty-coupon-assignments' => 'loyalty_coupon_assignments',
                 'coupons-used' => 'coupons_used',
-                'fuel-used' => 'coupons_used',
+                'fuel-used' => 'fuel_used',
                 'loyalty-banners' => 'loyalty_banners',
                 'sale-report' => 'sale-report',
                 'received-amount' => 'received-amount',
