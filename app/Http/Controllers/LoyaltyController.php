@@ -1645,6 +1645,62 @@ class LoyaltyController extends Controller
         return response()->json(['data' => $customer]);
     }
 
+    public function updateCustomerProfile(Request $request, string $id): JsonResponse
+    {
+        $customerId = (int) $id;
+        abort_unless(
+            $this->authenticatedLoyaltyCustomerId($request) === $customerId,
+            401,
+            'Unauthenticated customer session.'
+        );
+
+        $customer = DB::table('loyalty_customers')
+            ->where('id', $customerId)
+            ->where('status', 'active')
+            ->first(['id']);
+        abort_unless($customer !== null, 401, 'Customer session is no longer valid.');
+
+        $profileFields = ['name', 'phone', 'company', 'email'];
+        if (!$request->hasAny($profileFields)) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'profile' => ['At least one profile field must be provided.'],
+            ]);
+        }
+
+        $validated = $request->validate([
+            'name' => ['sometimes', 'required', 'string', 'max:150'],
+            'phone' => [
+                'sometimes',
+                'required',
+                'string',
+                'max:30',
+                Rule::unique('loyalty_customers', 'phone')->ignore($customerId),
+            ],
+            'company' => ['sometimes', 'nullable', 'string', 'max:45'],
+            'email' => [
+                'sometimes',
+                'required',
+                'email',
+                'max:191',
+                Rule::unique('loyalty_customers', 'email')->ignore($customerId),
+            ],
+        ]);
+
+        DB::table('loyalty_customers')
+            ->where('id', $customerId)
+            ->update(array_merge($validated, ['updated_at' => now()]));
+
+        $updatedProfile = DB::table('loyalty_customers')
+            ->where('id', $customerId)
+            ->first(['id', 'name', 'phone', 'company', 'email']);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Customer profile updated successfully.',
+            'data' => $updatedProfile,
+        ]);
+    }
+
     public function customerCouponsForApp(Request $request, string $id): JsonResponse
     {
         $id = (int) $id;
