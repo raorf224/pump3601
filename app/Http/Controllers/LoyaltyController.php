@@ -1841,14 +1841,16 @@ class LoyaltyController extends Controller
         ]);
     }
 
-    public function uploadCustomerProfileImage(Request $request, string $id): JsonResponse
+    public function uploadCustomerProfileImage(Request $request): JsonResponse
     {
-        $customerId = (int) $id;
-        abort_unless(
-            $this->authenticatedLoyaltyCustomerId($request) === $customerId,
-            401,
-            'Unauthenticated customer session.'
-        );
+        if (!$request->bearerToken()) {
+            abort(401, 'Customer access token is required.');
+        }
+
+        $customerId = $this->authenticatedLoyaltyCustomerId($request);
+        if ($customerId === null) {
+            abort(401, 'Unauthenticated customer session.');
+        }
 
         $customer = DB::table('loyalty_customers')
             ->where('id', $customerId)

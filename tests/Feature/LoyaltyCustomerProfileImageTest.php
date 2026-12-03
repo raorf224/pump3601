@@ -81,9 +81,8 @@ class LoyaltyCustomerProfileImageTest extends TestCase
 
         $response = $this->withToken($this->plainTextToken)
             ->post(
-                "/api/loyalty/customers/{$customerId}/profile-image",
+                '/api/loyalty/customers/profile-image',
                 [
-                    '_method' => 'PUT',
                     'profile' => UploadedFile::fake()->image('customer-profile.png'),
                 ]
             )
@@ -127,9 +126,8 @@ class LoyaltyCustomerProfileImageTest extends TestCase
         ]);
 
         $this->post(
-            "/api/loyalty/customers/{$customerId}/profile-image",
+            '/api/loyalty/customers/profile-image',
             [
-                '_method' => 'PUT',
                 'profile' => UploadedFile::fake()->image('customer-profile.png'),
             ]
         )->assertUnauthorized();
