@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Mail\LoyaltyCustomerEmailOtp;
+use App\Mail\LoyaltyCustomerDeviceRegistrationOtp;
 use App\Mail\LoyaltyCustomerPasswordResetOtp;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -561,6 +562,128 @@ class LoyaltyController extends Controller
             return response()->json([
                 'success' => true,
                 'message' => 'Password reset successfully.',
+            ]);
+        });
+    }
+
+    public function requestCustomerDeviceRegistrationOtp(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'email' => ['required', 'email', 'max:191'],
+            'phone' => ['required', 'string', 'max:30'],
+        ]);
+        $email = strtolower(trim($validated['email']));
+        $phone = trim($validated['phone']);
+
+        $mailDeliveryError = $this->mailDeliveryError();
+        if ($mailDeliveryError) {
+            return $mailDeliveryError;
+        }
+
+        $this->sendCustomerDeviceRegistrationOtp($email, $phone);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'If an active verified customer matches these details, a device registration OTP has been sent.',
+        ]);
+    }
+
+    public function registerCustomerDevice(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'device_id' => ['required', 'string', 'max:191'],
+            'otp' => ['required', 'string', 'regex:/^\d{4}$/'],
+        ]);
+        $deviceId = trim($validated['device_id']);
+        $now = now();
+        $expiredBefore = $now->copy()->subMinutes(self::CUSTOMER_EMAIL_OTP_TTL_MINUTES);
+
+        return DB::transaction(function () use ($validated, $deviceId, $now, $expiredBefore) {
+            DB::table('loyalty_customer_email_otps')
+                ->where('purpose', 'device_registration')
+                ->where('is_used', false)
+                ->where('is_expired', false)
+                ->where('created_at', '<', $expiredBefore)
+                ->update([
+                    'is_expired' => true,
+                    'updated_at' => $now,
+                ]);
+
+            $otpRecord = DB::table('loyalty_customer_email_otps')
+                ->where('purpose', 'device_registration')
+                ->where('otp', $validated['otp'])
+                ->where('is_used', false)
+                ->where('is_expired', false)
+                ->where('created_at', '>=', $expiredBefore)
+                ->lockForUpdate()
+                ->first(['id', 'email', 'registration_data']);
+
+            if (!$otpRecord) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'The OTP is invalid or expired.',
+                ], 422);
+            }
+
+            $otpData = json_decode((string) $otpRecord->registration_data, true);
+            if (!is_array($otpData) || empty($otpData['phone'])) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'The OTP is invalid or expired.',
+                ], 422);
+            }
+
+            $customer = DB::table('loyalty_customers')
+                ->where('email', $otpRecord->email)
+                ->where('phone', $otpData['phone'])
+                ->where('status', 'active')
+                ->where('is_verified', true)
+                ->lockForUpdate()
+                ->first(['id']);
+
+            if (!$customer) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'The OTP is invalid or expired.',
+                ], 422);
+            }
+
+            $this->assertDeviceIdIsAvailable($deviceId, (int) $customer->id);
+
+            DB::table('loyalty_customers')
+                ->where('id', $customer->id)
+                ->update([
+                    'device_id' => $deviceId,
+                    'updated_at' => $now,
+                ]);
+
+            DB::table('loyalty_customer_email_otps')
+                ->where('id', $otpRecord->id)
+                ->update([
+                    'is_used' => true,
+                    'updated_at' => $now,
+                ]);
+            DB::table('loyalty_customer_email_otps')
+                ->where('purpose', 'device_registration')
+                ->where('id', '!=', $otpRecord->id)
+                ->where('is_used', false)
+                ->where('is_expired', false)
+                ->update([
+                    'is_expired' => true,
+                    'updated_at' => $now,
+                ]);
+
+            DB::table('loyalty_customer_access_tokens')
+                ->where('customer_id', $customer->id)
+                ->delete();
+
+            return response()->json([
+                'success' => true,
+                'message' => 'New device registered successfully. Please log in again on the new device.',
+                'data' => [
+                    'customer_id' => (int) $customer->id,
+                    'device_id' => $deviceId,
+                ],
             ]);
         });
     }
@@ -2272,6 +2395,79 @@ class LoyaltyController extends Controller
 
         try {
             Mail::to($email)->send(new LoyaltyCustomerPasswordResetOtp($otpRecord['otp']));
+        } catch (\Throwable $exception) {
+            DB::table('loyalty_customer_email_otps')
+                ->where('id', $otpRecord['id'])
+                ->update([
+                    'is_expired' => true,
+                    'updated_at' => now(),
+                ]);
+
+            throw $exception;
+        }
+
+        return true;
+    }
+
+    private function sendCustomerDeviceRegistrationOtp(string $email, string $phone): bool
+    {
+        $otpRecord = DB::transaction(function () use ($email, $phone) {
+            $customer = DB::table('loyalty_customers')
+                ->where('email', $email)
+                ->where('phone', $phone)
+                ->where('status', 'active')
+                ->where('is_verified', true)
+                ->lockForUpdate()
+                ->first(['id']);
+
+            if (!$customer) {
+                return null;
+            }
+
+            $now = now();
+            DB::table('loyalty_customer_email_otps')
+                ->where('email', $email)
+                ->where('purpose', 'device_registration')
+                ->where('is_expired', false)
+                ->update([
+                    'is_expired' => true,
+                    'updated_at' => $now,
+                ]);
+
+            do {
+                $otp = str_pad((string) random_int(0, 9999), 4, '0', STR_PAD_LEFT);
+                $otpAlreadyInUse = DB::table('loyalty_customer_email_otps')
+                    ->where('purpose', 'device_registration')
+                    ->where('otp', $otp)
+                    ->where('is_used', false)
+                    ->where('is_expired', false)
+                    ->where('created_at', '>=', $now->copy()->subMinutes(self::CUSTOMER_EMAIL_OTP_TTL_MINUTES))
+                    ->exists();
+            } while ($otpAlreadyInUse);
+
+            $otpId = DB::table('loyalty_customer_email_otps')->insertGetId([
+                'email' => $email,
+                'otp' => $otp,
+                'purpose' => 'device_registration',
+                'is_used' => false,
+                'is_expired' => false,
+                'registration_data' => json_encode(['phone' => $phone], JSON_THROW_ON_ERROR),
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+
+            return [
+                'id' => $otpId,
+                'otp' => $otp,
+            ];
+        });
+
+        if (!$otpRecord) {
+            return false;
+        }
+
+        try {
+            Mail::to($email)->send(new LoyaltyCustomerDeviceRegistrationOtp($otpRecord['otp']));
         } catch (\Throwable $exception) {
             DB::table('loyalty_customer_email_otps')
                 ->where('id', $otpRecord['id'])

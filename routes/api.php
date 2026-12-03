@@ -103,6 +103,10 @@ Route::post('/loyalty/customers/resend-otp', [LoyaltyController::class, 'resendC
     ->middleware('throttle:10,1');
 Route::post('/loyalty/customers/forgot-password', [LoyaltyController::class, 'requestCustomerPasswordReset'])
     ->middleware('throttle:5,1');
+Route::post('/loyalty/customers/device-registration-otp', [LoyaltyController::class, 'requestCustomerDeviceRegistrationOtp'])
+    ->middleware('throttle:5,1');
+Route::put('/loyalty/customers/register-device', [LoyaltyController::class, 'registerCustomerDevice'])
+    ->middleware('throttle:10,1');
 Route::post('/loyalty/customers/reset-password', [LoyaltyController::class, 'resetCustomerPassword'])
     ->middleware('throttle:10,1');
 Route::post('/loyalty/customers/login', [LoyaltyController::class, 'loginCustomer']);
