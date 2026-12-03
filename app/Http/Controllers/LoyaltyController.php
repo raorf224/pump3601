@@ -1661,13 +1661,8 @@ class LoyaltyController extends Controller
         abort_unless($customer !== null, 401, 'Customer session is no longer valid.');
 
         $profileFields = ['name', 'phone', 'company', 'email'];
-        if (!$request->hasAny($profileFields)) {
-            throw \Illuminate\Validation\ValidationException::withMessages([
-                'profile' => ['At least one profile field must be provided.'],
-            ]);
-        }
-
         $validated = $request->validate([
+            'password' => ['required', 'string'],
             'name' => ['sometimes', 'required', 'string', 'max:150'],
             'phone' => [
                 'sometimes',
@@ -1685,6 +1680,23 @@ class LoyaltyController extends Controller
                 Rule::unique('loyalty_customers', 'email')->ignore($customerId),
             ],
         ]);
+
+        if (!$request->hasAny($profileFields)) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'profile' => ['At least one profile field must be provided.'],
+            ]);
+        }
+
+        $customerPassword = DB::table('loyalty_customers')
+            ->where('id', $customerId)
+            ->value('password');
+        if (!Hash::check($validated['password'], (string) $customerPassword)) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'password' => ['The provided password is incorrect.'],
+            ]);
+        }
+
+        unset($validated['password']);
 
         DB::table('loyalty_customers')
             ->where('id', $customerId)

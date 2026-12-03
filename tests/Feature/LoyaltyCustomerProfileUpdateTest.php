@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
 
@@ -52,6 +53,7 @@ class LoyaltyCustomerProfileUpdateTest extends TestCase
 
         $this->withToken($this->plainTextToken)
             ->putJson("/api/loyalty/customers/{$customerId}/profile", [
+                'password' => 'customer-password',
                 'name' => 'Updated Customer',
                 'phone' => '03009998877',
                 'company' => 'New Company',
@@ -85,12 +87,14 @@ class LoyaltyCustomerProfileUpdateTest extends TestCase
 
         $this->withToken($this->plainTextToken)
             ->putJson("/api/loyalty/customers/{$otherCustomerId}/profile", [
+                'password' => 'customer-password',
                 'name' => 'Attempted Update',
             ])
             ->assertUnauthorized();
 
         $this->withToken($this->plainTextToken)
             ->putJson("/api/loyalty/customers/{$customerId}/profile", [
+                'password' => 'customer-password',
                 'email' => 'other@example.test',
             ])
             ->assertUnprocessable()
@@ -110,14 +114,42 @@ class LoyaltyCustomerProfileUpdateTest extends TestCase
         $this->withToken($this->plainTextToken)
             ->putJson("/api/loyalty/customers/{$customerId}/profile", [])
             ->assertUnprocessable()
+            ->assertJsonValidationErrors('password');
+
+        $this->withToken($this->plainTextToken)
+            ->putJson("/api/loyalty/customers/{$customerId}/profile", [
+                'password' => 'customer-password',
+            ])
+            ->assertUnprocessable()
             ->assertJsonValidationErrors('profile');
 
         $this->withToken($this->plainTextToken)
             ->putJson("/api/loyalty/customers/{$customerId}/profile", [
+                'password' => 'customer-password',
                 'email' => 'not-an-email',
             ])
             ->assertUnprocessable()
             ->assertJsonValidationErrors('email');
+
+        $this->withToken($this->plainTextToken)
+            ->putJson("/api/loyalty/customers/{$customerId}/profile", [
+                'name' => 'Should Not Save',
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('password');
+
+        $this->withToken($this->plainTextToken)
+            ->putJson("/api/loyalty/customers/{$customerId}/profile", [
+                'password' => 'wrong-password',
+                'name' => 'Should Not Save',
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('password');
+
+        $this->assertDatabaseHas('loyalty_customers', [
+            'id' => $customerId,
+            'name' => 'Test Customer',
+        ]);
     }
 
     private function createCustomer(array $overrides = []): int
@@ -127,7 +159,7 @@ class LoyaltyCustomerProfileUpdateTest extends TestCase
             'phone' => '03000000001',
             'email' => 'customer@example.test',
             'company' => 'Old Company',
-            'password' => 'hashed-password',
+            'password' => Hash::make('customer-password'),
             'status' => 'active',
             'is_verified' => true,
             'created_at' => now(),
