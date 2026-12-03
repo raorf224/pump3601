@@ -8,6 +8,7 @@ use App\Mail\LoyaltyCustomerPasswordResetOtp;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
@@ -959,6 +960,7 @@ class LoyaltyController extends Controller
             $customer = $this->customerDetailsQuery()
                 ->where('id', $id)
                 ->first();
+            $customer = $this->customerDetailsWithProfileUrl($customer);
 
             if (!$customer || $customer->status !== 'active') {
                 $request->session()->forget('loyalty_customer_id');
@@ -973,6 +975,7 @@ class LoyaltyController extends Controller
         $customer = $this->customerDetailsQuery()
             ->where('id', $id)
             ->first();
+        $customer = $this->customerDetailsWithProfileUrl($customer);
 
         abort_unless($customer !== null, 404, 'Customer not found.');
 
@@ -1724,6 +1727,7 @@ class LoyaltyController extends Controller
         $customerDetails = $this->customerDetailsQuery()
             ->where('id', $customer->id)
             ->first();
+        $customerDetails = $this->customerDetailsWithProfileUrl($customerDetails);
 
         return response()->json([
             'success' => true,
@@ -1764,6 +1768,7 @@ class LoyaltyController extends Controller
         }
 
         unset($customer->password);
+        $customer->profile = $this->customerProfileUrl($customer->profile ?? null);
 
         return response()->json(['data' => $customer]);
     }
@@ -1833,6 +1838,57 @@ class LoyaltyController extends Controller
             'success' => true,
             'message' => 'Customer profile updated successfully.',
             'data' => $updatedProfile,
+        ]);
+    }
+
+    public function uploadCustomerProfileImage(Request $request, string $id): JsonResponse
+    {
+        $customerId = (int) $id;
+        abort_unless(
+            $this->authenticatedLoyaltyCustomerId($request) === $customerId,
+            401,
+            'Unauthenticated customer session.'
+        );
+
+        $customer = DB::table('loyalty_customers')
+            ->where('id', $customerId)
+            ->where('status', 'active')
+            ->first(['id', 'profile']);
+        abort_unless($customer !== null, 401, 'Customer session is no longer valid.');
+
+        $validated = $request->validate([
+            'profile' => ['required', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
+        ]);
+
+        $directory = public_path('uploads/profile');
+        File::ensureDirectoryExists($directory);
+
+        $image = $validated['profile'];
+        $fileName = Str::uuid()->toString() . '.' . strtolower($image->extension());
+        $image->move($directory, $fileName);
+        $profilePath = 'uploads/profile/' . $fileName;
+
+        try {
+            DB::table('loyalty_customers')
+                ->where('id', $customerId)
+                ->update([
+                    'profile' => $profilePath,
+                    'updated_at' => now(),
+                ]);
+        } catch (\Throwable $exception) {
+            File::delete(public_path($profilePath));
+            throw $exception;
+        }
+
+        $this->deleteCustomerProfileImage($customer->profile);
+        $profileUrl = $this->customerProfileUrl($profilePath);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Customer profile photo uploaded successfully.',
+            'data' => [
+                'profile' => $profileUrl,
+            ],
         ]);
     }
 
@@ -2258,6 +2314,7 @@ class LoyaltyController extends Controller
         $customer = $this->customerDetailsQuery()
             ->where('id', $customerId)
             ->first();
+        $customer = $this->customerDetailsWithProfileUrl($customer);
 
         return response()->json([
             'message' => 'Loyalty customer created successfully.',
@@ -2493,6 +2550,7 @@ class LoyaltyController extends Controller
                 'email',
                 'is_verified',
                 'company',
+                'profile',
                 'device_id',
                 'type',
                 'referral_number',
@@ -2500,6 +2558,41 @@ class LoyaltyController extends Controller
                 'created_at',
                 'updated_at',
             ]);
+    }
+
+    private function customerDetailsWithProfileUrl(?object $customer): ?object
+    {
+        if ($customer) {
+            $customer->profile = $this->customerProfileUrl($customer->profile ?? null);
+        }
+
+        return $customer;
+    }
+
+    private function customerProfileUrl(?string $profilePath): ?string
+    {
+        if (!$profilePath) {
+            return null;
+        }
+
+        if (filter_var($profilePath, FILTER_VALIDATE_URL)) {
+            return $profilePath;
+        }
+
+        return asset(ltrim($profilePath, '/'));
+    }
+
+    private function deleteCustomerProfileImage(?string $profilePath): void
+    {
+        $uploadPrefix = 'uploads/profile/';
+        if (!$profilePath || !Str::startsWith($profilePath, $uploadPrefix)) {
+            return;
+        }
+
+        $path = public_path($uploadPrefix . basename($profilePath));
+        if (File::exists($path)) {
+            File::delete($path);
+        }
     }
 
     private function assertDeviceIdIsAvailable(string $deviceId, ?int $ignoreCustomerId = null): void

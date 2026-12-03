@@ -28,6 +28,7 @@ class LoyaltyReferralCodeTest extends TestCase
             $table->string('email')->unique();
             $table->boolean('is_verified')->default(true);
             $table->string('company')->nullable();
+            $table->string('profile')->nullable();
             $table->string('password');
             $table->string('device_id')->unique();
             $table->string('type');
