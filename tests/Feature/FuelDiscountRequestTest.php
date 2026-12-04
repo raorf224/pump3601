@@ -406,6 +406,12 @@ class FuelDiscountRequestTest extends TestCase
                 'customer_id' => $this->customerId,
                 'product_id' => 1,
                 'liters_consumed' => 2,
+                'created_at' => now()->subDay(),
+            ],
+            [
+                'customer_id' => $this->customerId,
+                'product_id' => 1,
+                'liters_consumed' => 3,
                 'created_at' => now(),
             ],
             [
@@ -419,8 +425,20 @@ class FuelDiscountRequestTest extends TestCase
         $this->withToken($this->plainTextToken)
             ->getJson('/api/loyalty/customers/fuel-transactions')
             ->assertOk()
-            ->assertJsonCount(1, 'data')
+            ->assertJsonCount(2, 'data')
             ->assertJsonPath('data.0.customer_id', $this->customerId)
-            ->assertJsonPath('data.0.liters_consumed', 2);
+            ->assertJsonPath('data.0.liters_consumed', 3);
+
+        $today = now()->toDateString();
+        $this->withToken($this->plainTextToken)
+            ->getJson("/api/loyalty/customers/fuel-transactions?from={$today}&to={$today}")
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.liters_consumed', 3);
+
+        $this->withToken($this->plainTextToken)
+            ->getJson('/api/loyalty/customers/fuel-transactions?from=2026-12-05&to=2026-12-01')
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('to');
     }
 }

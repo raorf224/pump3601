@@ -1831,6 +1831,21 @@ class LoyaltyController extends Controller
 
     public function customerFuelTransactions(Request $request): JsonResponse
     {
+        $validated = $request->validate([
+            'from' => ['sometimes', 'nullable', 'date_format:Y-m-d'],
+            'to' => ['sometimes', 'nullable', 'date_format:Y-m-d'],
+        ]);
+
+        if (
+            !empty($validated['from'])
+            && !empty($validated['to'])
+            && $validated['to'] < $validated['from']
+        ) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'to' => ['The to date must be on or after the from date.'],
+            ]);
+        }
+
         if (!$request->bearerToken()) {
             abort(401, 'Customer access token is required.');
         }
@@ -1847,6 +1862,12 @@ class LoyaltyController extends Controller
         $transactions = DB::table('fuel_used as usage')
             ->leftJoin('products as product', 'product.id', '=', 'usage.product_id')
             ->where('usage.customer_id', $customerId)
+            ->when($validated['from'] ?? null, function ($query, $from) {
+                $query->whereDate('usage.created_at', '>=', $from);
+            })
+            ->when($validated['to'] ?? null, function ($query, $to) {
+                $query->whereDate('usage.created_at', '<=', $to);
+            })
             ->select([
                 'usage.id as transaction_id',
                 'usage.request_id',
