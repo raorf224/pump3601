@@ -1623,6 +1623,7 @@ class LoyaltyController extends Controller
                 ->where('fuel_discount_id', $fuelDiscountId)
                 ->where('is_expire', false)
                 ->where('expires_at', '>', $now)
+                ->whereNull('redeemed_at')
                 ->lockForUpdate()
                 ->first();
 
@@ -1665,6 +1666,206 @@ class LoyaltyController extends Controller
                 'data' => $requestData,
             ], $created ? 201 : 200);
         });
+    }
+
+    public function createFuelTransaction(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'qr_payload' => ['required', 'string', 'max:2048'],
+            'product_id' => ['required', 'integer', 'exists:products,id'],
+            'liters_consumed' => ['required', 'numeric', 'gt:0', 'max:9999999999.99'],
+        ]);
+
+        try {
+            $qrPayload = json_decode($validated['qr_payload'], true, 512, JSON_THROW_ON_ERROR);
+        } catch (\JsonException $exception) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'qr_payload' => ['The QR payload is invalid.'],
+            ]);
+        }
+
+        if (
+            !is_array($qrPayload)
+            || !isset(
+                $qrPayload['request_id'],
+                $qrPayload['customer_id'],
+                $qrPayload['fuel_discount_id'],
+                $qrPayload['expires_at'],
+                $qrPayload['signature']
+            )
+            || !is_numeric($qrPayload['request_id'])
+            || !is_numeric($qrPayload['customer_id'])
+            || !is_numeric($qrPayload['fuel_discount_id'])
+            || !is_string($qrPayload['expires_at'])
+            || !is_string($qrPayload['signature'])
+        ) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'qr_payload' => ['The QR payload is invalid.'],
+            ]);
+        }
+
+        $signatureData = implode('|', [
+            (int) $qrPayload['request_id'],
+            (int) $qrPayload['customer_id'],
+            (int) $qrPayload['fuel_discount_id'],
+            $qrPayload['expires_at'],
+        ]);
+        $expectedSignature = hash_hmac('sha256', $signatureData, (string) config('app.key'));
+        if (!hash_equals($expectedSignature, $qrPayload['signature'])) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'qr_payload' => ['The QR payload signature is invalid.'],
+            ]);
+        }
+
+        $litersConsumed = round((float) $validated['liters_consumed'], 2);
+        abort_if($litersConsumed <= 0, 422, 'Liters consumed must be greater than zero.');
+
+        return DB::transaction(function () use ($validated, $qrPayload, $litersConsumed) {
+            $fuelRequest = DB::table('request_for_discount')
+                ->where('id', (int) $qrPayload['request_id'])
+                ->where('customer_id', (int) $qrPayload['customer_id'])
+                ->where('fuel_discount_id', (int) $qrPayload['fuel_discount_id'])
+                ->lockForUpdate()
+                ->first();
+
+            if (
+                !$fuelRequest
+                || (bool) $fuelRequest->is_expire
+                || $fuelRequest->redeemed_at !== null
+                || (string) $fuelRequest->expires_at !== $qrPayload['expires_at']
+                || now()->greaterThanOrEqualTo($fuelRequest->expires_at)
+            ) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'The fuel discount QR is invalid, expired, or already used.',
+                ], 422);
+            }
+
+            $product = DB::table('products')
+                ->where('id', $validated['product_id'])
+                ->where('category', 'fuel')
+                ->first(['id', 'name']);
+            if (!$product) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'product_id' => ['Select a valid fuel product.'],
+                ]);
+            }
+
+            $assignment = DB::table('fuel_discount_assignments as assignment')
+                ->join('fuel_discount as discount', 'discount.id', '=', 'assignment.fuel_discount_id')
+                ->where('assignment.customer_id', $fuelRequest->customer_id)
+                ->where('assignment.fuel_discount_id', $fuelRequest->fuel_discount_id)
+                ->where('discount.status', 'active')
+                ->lockForUpdate()
+                ->first([
+                    'assignment.id',
+                    'assignment.qty_assigned',
+                    'assignment.qty_used',
+                    'discount.discount_rate_per_liter',
+                ]);
+
+            if (!$assignment) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'No active assigned fuel discount was found for this QR.',
+                ], 422);
+            }
+
+            $remainingQuantity = round(
+                (float) $assignment->qty_assigned - (float) $assignment->qty_used,
+                2
+            );
+            if ($litersConsumed > $remainingQuantity) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'liters_consumed' => [
+                        "Only {$remainingQuantity} liters remain on this fuel discount assignment.",
+                    ],
+                ]);
+            }
+
+            $discountRate = round((float) $assignment->discount_rate_per_liter, 2);
+            $discountAmount = round($litersConsumed * $discountRate, 2);
+            $now = now();
+
+            $fuelUsageId = DB::table('fuel_used')->insertGetId([
+                'customer_id' => $fuelRequest->customer_id,
+                'product_id' => $product->id,
+                'liters_consumed' => $litersConsumed,
+                'request_id' => $fuelRequest->id,
+                'discount_rate_per_liter' => $discountRate,
+                'discount_amount' => $discountAmount,
+                'created_at' => $now,
+            ]);
+
+            DB::table('fuel_discount_assignments')
+                ->where('id', $assignment->id)
+                ->update([
+                    'qty_used' => round((float) $assignment->qty_used + $litersConsumed, 2),
+                    'updated_at' => $now,
+                ]);
+            DB::table('request_for_discount')
+                ->where('id', $fuelRequest->id)
+                ->update([
+                    'is_expire' => true,
+                    'redeemed_at' => $now,
+                ]);
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Fuel discount transaction recorded successfully.',
+                'data' => [
+                    'transaction_id' => $fuelUsageId,
+                    'request_id' => (int) $fuelRequest->id,
+                    'customer_id' => (int) $fuelRequest->customer_id,
+                    'product_id' => (int) $product->id,
+                    'product_name' => $product->name,
+                    'liters_consumed' => $litersConsumed,
+                    'discount_rate_per_liter' => $discountRate,
+                    'discount_amount' => $discountAmount,
+                    'qty_remaining' => round($remainingQuantity - $litersConsumed, 2),
+                    'created_at' => $now->toDateTimeString(),
+                ],
+            ], 201);
+        });
+    }
+
+    public function customerFuelTransactions(Request $request): JsonResponse
+    {
+        if (!$request->bearerToken()) {
+            abort(401, 'Customer access token is required.');
+        }
+
+        $customerId = $this->authenticatedLoyaltyCustomerId($request);
+        abort_unless($customerId !== null, 401, 'Unauthenticated customer session.');
+
+        $customer = DB::table('loyalty_customers')
+            ->where('id', $customerId)
+            ->where('status', 'active')
+            ->first(['id']);
+        abort_unless($customer !== null, 401, 'Customer session is no longer valid.');
+
+        $transactions = DB::table('fuel_used as usage')
+            ->leftJoin('products as product', 'product.id', '=', 'usage.product_id')
+            ->where('usage.customer_id', $customerId)
+            ->select([
+                'usage.id as transaction_id',
+                'usage.request_id',
+                'usage.customer_id',
+                'usage.product_id',
+                'product.name as product_name',
+                'usage.liters_consumed',
+                'usage.discount_rate_per_liter',
+                'usage.discount_amount',
+                'usage.created_at',
+            ])
+            ->orderByDesc('usage.created_at')
+            ->orderByDesc('usage.id')
+            ->get();
+
+        return response()->json([
+            'success' => true,
+            'data' => $transactions,
+        ]);
     }
 
     public function loginCustomer(Request $request): JsonResponse

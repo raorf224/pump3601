@@ -47,6 +47,11 @@ class FuelDiscountRequestTest extends TestCase
             $table->decimal('qty_used', 12, 2)->default(0);
             $table->timestamps();
         });
+        Schema::create('products', function (Blueprint $table) {
+            $table->increments('id');
+            $table->string('name');
+            $table->string('category');
+        });
         Schema::create('request_for_discount', function (Blueprint $table) {
             $table->id();
             $table->unsignedInteger('fuel_discount_id');
@@ -55,6 +60,17 @@ class FuelDiscountRequestTest extends TestCase
             $table->timestamp('created_at');
             $table->timestamp('expired_at')->nullable();
             $table->dateTime('expires_at');
+            $table->dateTime('redeemed_at')->nullable();
+        });
+        Schema::create('fuel_used', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('customer_id');
+            $table->integer('product_id');
+            $table->decimal('liters_consumed', 12, 2);
+            $table->unsignedBigInteger('request_id')->nullable()->unique();
+            $table->decimal('discount_rate_per_liter', 12, 2)->nullable();
+            $table->decimal('discount_amount', 12, 2)->nullable();
+            $table->timestamp('created_at');
         });
 
         $this->customerId = DB::table('loyalty_customers')->insertGetId([
@@ -89,7 +105,9 @@ class FuelDiscountRequestTest extends TestCase
 
     protected function tearDown(): void
     {
+        Schema::dropIfExists('fuel_used');
         Schema::dropIfExists('request_for_discount');
+        Schema::dropIfExists('products');
         Schema::dropIfExists('fuel_discount_assignments');
         Schema::dropIfExists('fuel_discount');
         Schema::dropIfExists('loyalty_customer_access_tokens');
@@ -258,5 +276,151 @@ class FuelDiscountRequestTest extends TestCase
             'is_expire' => true,
             'expired_at' => $response->json('data.expires_at'),
         ]);
+    }
+
+    public function test_signed_request_can_be_redeemed_once_and_updates_used_quantity_and_history(): void
+    {
+        $this->travelTo(now()->startOfSecond());
+        $headers = ['Authorization' => "Bearer {$this->plainTextToken}"];
+        $qrResponse = $this->postJson(
+            "/api/loyalty/customers/{$this->customerId}/fuel-discount-requests",
+            [],
+            $headers
+        )->assertCreated();
+        $productId = DB::table('products')->insertGetId([
+            'name' => 'Petrol',
+            'category' => 'fuel',
+        ]);
+        $qrPayload = $qrResponse->json('data.qr_payload');
+
+        $response = $this->postJson('/api/loyalty/fuel-transactions', [
+            'qr_payload' => $qrPayload,
+            'product_id' => $productId,
+            'liters_consumed' => 4.5,
+        ])
+            ->assertCreated()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('data.customer_id', $this->customerId)
+            ->assertJsonPath('data.product_name', 'Petrol')
+            ->assertJsonPath('data.liters_consumed', 4.5)
+            ->assertJsonPath('data.discount_rate_per_liter', 5)
+            ->assertJsonPath('data.discount_amount', 22.5)
+            ->assertJsonPath('data.qty_remaining', 12.5);
+
+        $this->assertDatabaseHas('fuel_discount_assignments', [
+            'customer_id' => $this->customerId,
+            'fuel_discount_id' => $this->fuelDiscountId,
+            'qty_used' => 7.5,
+        ]);
+        $this->assertDatabaseHas('request_for_discount', [
+            'id' => $qrResponse->json('data.request_id'),
+            'is_expire' => true,
+        ]);
+
+        $this->postJson('/api/loyalty/fuel-transactions', [
+            'qr_payload' => $qrPayload,
+            'product_id' => $productId,
+            'liters_consumed' => 4.5,
+        ])
+            ->assertUnprocessable()
+            ->assertJsonPath(
+                'message',
+                'The fuel discount QR is invalid, expired, or already used.'
+            );
+        $this->assertDatabaseCount('fuel_used', 1);
+
+        $this->withToken($this->plainTextToken)
+            ->getJson('/api/loyalty/customers/fuel-transactions')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.transaction_id', $response->json('data.transaction_id'))
+            ->assertJsonPath('data.0.request_id', $qrResponse->json('data.request_id'))
+            ->assertJsonPath('data.0.product_name', 'Petrol')
+            ->assertJsonPath('data.0.liters_consumed', 4.5)
+            ->assertJsonPath('data.0.discount_amount', 22.5);
+    }
+
+    public function test_fuel_transaction_rejects_bad_signatures_non_fuel_products_and_excess_quantity(): void
+    {
+        $qrResponse = $this->postJson(
+            "/api/loyalty/customers/{$this->customerId}/fuel-discount-requests",
+            [],
+            ['Authorization' => "Bearer {$this->plainTextToken}"]
+        )->assertCreated();
+        $productId = DB::table('products')->insertGetId([
+            'name' => 'Petrol',
+            'category' => 'fuel',
+        ]);
+        $lubricantId = DB::table('products')->insertGetId([
+            'name' => 'Engine Oil',
+            'category' => 'lubricants',
+        ]);
+        $qrPayload = $qrResponse->json('data.qr_payload');
+        $tamperedPayload = json_decode($qrPayload, true, 512, JSON_THROW_ON_ERROR);
+        $tamperedPayload['customer_id']++;
+
+        $this->postJson('/api/loyalty/fuel-transactions', [
+            'qr_payload' => json_encode($tamperedPayload, JSON_THROW_ON_ERROR),
+            'product_id' => $productId,
+            'liters_consumed' => 1,
+        ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('qr_payload');
+
+        $this->postJson('/api/loyalty/fuel-transactions', [
+            'qr_payload' => $qrPayload,
+            'product_id' => $lubricantId,
+            'liters_consumed' => 1,
+        ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('product_id');
+
+        $this->postJson('/api/loyalty/fuel-transactions', [
+            'qr_payload' => $qrPayload,
+            'product_id' => $productId,
+            'liters_consumed' => 18,
+        ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('liters_consumed');
+
+        $this->assertDatabaseCount('fuel_used', 0);
+        $this->assertDatabaseHas('fuel_discount_assignments', [
+            'customer_id' => $this->customerId,
+            'fuel_discount_id' => $this->fuelDiscountId,
+            'qty_used' => 3,
+        ]);
+    }
+
+    public function test_fuel_transaction_history_requires_customer_token_and_only_returns_that_customers_records(): void
+    {
+        $this->getJson('/api/loyalty/customers/fuel-transactions')->assertUnauthorized();
+
+        $otherCustomerId = DB::table('loyalty_customers')->insertGetId([
+            'name' => 'Another Customer',
+            'status' => 'active',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        DB::table('fuel_used')->insert([
+            [
+                'customer_id' => $this->customerId,
+                'product_id' => 1,
+                'liters_consumed' => 2,
+                'created_at' => now(),
+            ],
+            [
+                'customer_id' => $otherCustomerId,
+                'product_id' => 1,
+                'liters_consumed' => 9,
+                'created_at' => now(),
+            ],
+        ]);
+
+        $this->withToken($this->plainTextToken)
+            ->getJson('/api/loyalty/customers/fuel-transactions')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.customer_id', $this->customerId)
+            ->assertJsonPath('data.0.liters_consumed', 2);
     }
 }
