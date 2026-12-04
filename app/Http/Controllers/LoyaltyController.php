@@ -1674,6 +1674,7 @@ class LoyaltyController extends Controller
             'qr_payload' => ['required', 'string', 'max:2048'],
             'product_id' => ['required', 'integer', 'exists:products,id'],
             'liters_consumed' => ['required', 'numeric', 'gt:0', 'max:9999999999.99'],
+            'fuel_price' => ['required', 'numeric', 'min:0', 'max:9999999999.99'],
         ]);
 
         try {
@@ -1720,7 +1721,9 @@ class LoyaltyController extends Controller
         $litersConsumed = round((float) $validated['liters_consumed'], 2);
         abort_if($litersConsumed <= 0, 422, 'Liters consumed must be greater than zero.');
 
-        return DB::transaction(function () use ($validated, $qrPayload, $litersConsumed) {
+        $fuelPrice = round((float) $validated['fuel_price'], 2);
+
+        return DB::transaction(function () use ($validated, $qrPayload, $litersConsumed, $fuelPrice) {
             $fuelRequest = DB::table('request_for_discount')
                 ->where('id', (int) $qrPayload['request_id'])
                 ->where('customer_id', (int) $qrPayload['customer_id'])
@@ -1784,6 +1787,13 @@ class LoyaltyController extends Controller
             }
 
             $discountRate = round((float) $assignment->discount_rate_per_liter, 2);
+            $afterDiscount = round($fuelPrice - $discountRate, 2);
+            if ($afterDiscount < 0) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'fuel_price' => ['Fuel price per liter cannot be lower than the discount per liter.'],
+                ]);
+            }
+
             $discountAmount = round($litersConsumed * $discountRate, 2);
             $now = now();
 
@@ -1794,6 +1804,8 @@ class LoyaltyController extends Controller
                 'request_id' => $fuelRequest->id,
                 'discount_rate_per_liter' => $discountRate,
                 'discount_amount' => $discountAmount,
+                'fuel_price' => number_format($fuelPrice, 2, '.', ''),
+                'after_discount' => number_format($afterDiscount, 2, '.', ''),
                 'created_at' => $now,
             ]);
 
@@ -1822,6 +1834,10 @@ class LoyaltyController extends Controller
                     'liters_consumed' => $litersConsumed,
                     'discount_rate_per_liter' => $discountRate,
                     'discount_amount' => $discountAmount,
+                    'fuel_price' => $fuelPrice,
+                    'after_discount' => $afterDiscount,
+                    'original_total' => round($fuelPrice * $litersConsumed, 2),
+                    'after_discount_total' => round($afterDiscount * $litersConsumed, 2),
                     'qty_remaining' => round($remainingQuantity - $litersConsumed, 2),
                     'created_at' => $now->toDateTimeString(),
                 ],
@@ -1856,7 +1872,7 @@ class LoyaltyController extends Controller
         $customer = DB::table('loyalty_customers')
             ->where('id', $customerId)
             ->where('status', 'active')
-            ->first(['id']);
+            ->first(['id', 'name']);
         abort_unless($customer !== null, 401, 'Customer session is no longer valid.');
 
         $transactions = DB::table('fuel_used as usage')
@@ -1875,6 +1891,8 @@ class LoyaltyController extends Controller
                 'usage.product_id',
                 'product.name as product_name',
                 'usage.liters_consumed',
+                'usage.fuel_price',
+                'usage.after_discount',
                 'usage.discount_rate_per_liter',
                 'usage.discount_amount',
                 'usage.created_at',
@@ -1883,8 +1901,46 @@ class LoyaltyController extends Controller
             ->orderByDesc('usage.id')
             ->get();
 
+        $transactions = $transactions->map(function ($transaction) {
+            $litersConsumed = (float) $transaction->liters_consumed;
+            $hasPrices = $transaction->fuel_price !== null && $transaction->after_discount !== null;
+            $fuelPrice = $transaction->fuel_price !== null
+                ? (float) $transaction->fuel_price
+                : null;
+            $afterDiscount = $transaction->after_discount !== null
+                ? (float) $transaction->after_discount
+                : null;
+
+            $transaction->fuel_price = $fuelPrice;
+            $transaction->after_discount = $afterDiscount;
+            $transaction->original_total = $hasPrices
+                ? round($fuelPrice * $litersConsumed, 2)
+                : null;
+            $transaction->after_discount_total = $hasPrices
+                ? round($afterDiscount * $litersConsumed, 2)
+                : null;
+
+            return $transaction;
+        });
+
         return response()->json([
             'success' => true,
+            'header' => [
+                'customer_name' => $customer->name,
+                'total_discount_count' => $transactions->count(),
+                'total_liters_consumed' => round(
+                    $transactions->sum(function ($transaction) {
+                        return (float) $transaction->liters_consumed;
+                    }),
+                    2
+                ),
+                'total_original_price' => round($transactions->sum('original_total'), 2),
+                'total_after_discount' => round($transactions->sum('after_discount_total'), 2),
+                'total_discount_amount' => round(
+                    $transactions->sum('original_total') - $transactions->sum('after_discount_total'),
+                    2
+                ),
+            ],
             'data' => $transactions,
         ]);
     }

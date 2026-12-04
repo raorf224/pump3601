@@ -70,6 +70,8 @@ class FuelDiscountRequestTest extends TestCase
             $table->unsignedBigInteger('request_id')->nullable()->unique();
             $table->decimal('discount_rate_per_liter', 12, 2)->nullable();
             $table->decimal('discount_amount', 12, 2)->nullable();
+            $table->string('fuel_price', 45)->nullable();
+            $table->string('after_discount', 45)->nullable();
             $table->timestamp('created_at');
         });
 
@@ -297,6 +299,7 @@ class FuelDiscountRequestTest extends TestCase
             'qr_payload' => $qrPayload,
             'product_id' => $productId,
             'liters_consumed' => 4.5,
+            'fuel_price' => 250,
         ])
             ->assertCreated()
             ->assertJsonPath('success', true)
@@ -305,8 +308,17 @@ class FuelDiscountRequestTest extends TestCase
             ->assertJsonPath('data.liters_consumed', 4.5)
             ->assertJsonPath('data.discount_rate_per_liter', 5)
             ->assertJsonPath('data.discount_amount', 22.5)
+            ->assertJsonPath('data.fuel_price', 250)
+            ->assertJsonPath('data.after_discount', 245)
+            ->assertJsonPath('data.original_total', 1125)
+            ->assertJsonPath('data.after_discount_total', 1102.5)
             ->assertJsonPath('data.qty_remaining', 12.5);
 
+        $this->assertDatabaseHas('fuel_used', [
+            'id' => $response->json('data.transaction_id'),
+            'fuel_price' => '250.00',
+            'after_discount' => '245.00',
+        ]);
         $this->assertDatabaseHas('fuel_discount_assignments', [
             'customer_id' => $this->customerId,
             'fuel_discount_id' => $this->fuelDiscountId,
@@ -321,6 +333,7 @@ class FuelDiscountRequestTest extends TestCase
             'qr_payload' => $qrPayload,
             'product_id' => $productId,
             'liters_consumed' => 4.5,
+            'fuel_price' => 250,
         ])
             ->assertUnprocessable()
             ->assertJsonPath(
@@ -363,6 +376,7 @@ class FuelDiscountRequestTest extends TestCase
             'qr_payload' => json_encode($tamperedPayload, JSON_THROW_ON_ERROR),
             'product_id' => $productId,
             'liters_consumed' => 1,
+            'fuel_price' => 250,
         ])
             ->assertUnprocessable()
             ->assertJsonValidationErrors('qr_payload');
@@ -371,6 +385,7 @@ class FuelDiscountRequestTest extends TestCase
             'qr_payload' => $qrPayload,
             'product_id' => $lubricantId,
             'liters_consumed' => 1,
+            'fuel_price' => 250,
         ])
             ->assertUnprocessable()
             ->assertJsonValidationErrors('product_id');
@@ -379,9 +394,19 @@ class FuelDiscountRequestTest extends TestCase
             'qr_payload' => $qrPayload,
             'product_id' => $productId,
             'liters_consumed' => 18,
+            'fuel_price' => 250,
         ])
             ->assertUnprocessable()
             ->assertJsonValidationErrors('liters_consumed');
+
+        $this->postJson('/api/loyalty/fuel-transactions', [
+            'qr_payload' => $qrPayload,
+            'product_id' => $productId,
+            'liters_consumed' => 1,
+            'fuel_price' => 4,
+        ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('fuel_price');
 
         $this->assertDatabaseCount('fuel_used', 0);
         $this->assertDatabaseHas('fuel_discount_assignments', [
@@ -406,35 +431,54 @@ class FuelDiscountRequestTest extends TestCase
                 'customer_id' => $this->customerId,
                 'product_id' => 1,
                 'liters_consumed' => 2,
+                'fuel_price' => '100',
+                'after_discount' => '95',
                 'created_at' => now()->subDay(),
             ],
             [
                 'customer_id' => $this->customerId,
                 'product_id' => 1,
                 'liters_consumed' => 3,
+                'fuel_price' => '150',
+                'after_discount' => '145',
                 'created_at' => now(),
             ],
             [
                 'customer_id' => $otherCustomerId,
                 'product_id' => 1,
                 'liters_consumed' => 9,
+                'fuel_price' => '200',
+                'after_discount' => '195',
                 'created_at' => now(),
             ],
         ]);
 
-        $this->withToken($this->plainTextToken)
+        $historyResponse = $this->withToken($this->plainTextToken)
             ->getJson('/api/loyalty/customers/fuel-transactions')
             ->assertOk()
             ->assertJsonCount(2, 'data')
             ->assertJsonPath('data.0.customer_id', $this->customerId)
             ->assertJsonPath('data.0.liters_consumed', 3);
+        $historyResponse
+            ->assertJsonPath('header.customer_name', 'Test Customer')
+            ->assertJsonPath('header.total_discount_count', 2)
+            ->assertJsonPath('header.total_liters_consumed', 5)
+            ->assertJsonPath('header.total_original_price', 650)
+            ->assertJsonPath('header.total_after_discount', 625)
+            ->assertJsonPath('header.total_discount_amount', 25)
+            ->assertJsonPath('data.0.fuel_price', 150)
+            ->assertJsonPath('data.0.after_discount', 145)
+            ->assertJsonPath('data.0.original_total', 450)
+            ->assertJsonPath('data.0.after_discount_total', 435);
 
         $today = now()->toDateString();
         $this->withToken($this->plainTextToken)
             ->getJson("/api/loyalty/customers/fuel-transactions?from={$today}&to={$today}")
             ->assertOk()
             ->assertJsonCount(1, 'data')
-            ->assertJsonPath('data.0.liters_consumed', 3);
+            ->assertJsonPath('data.0.liters_consumed', 3)
+            ->assertJsonPath('header.total_original_price', 450)
+            ->assertJsonPath('header.total_after_discount', 435);
 
         $this->withToken($this->plainTextToken)
             ->getJson('/api/loyalty/customers/fuel-transactions?from=2026-12-05&to=2026-12-01')
