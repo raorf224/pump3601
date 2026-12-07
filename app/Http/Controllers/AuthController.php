@@ -125,6 +125,18 @@ public function applogin(Request $request)
         ], 401);
     }
 
+    if (strtolower((string) $user['role']) === 'employee') {
+        $station = $user['station_id'] === null
+            ? null
+            : DB::table('stations')
+                ->where('id', $user['station_id'])
+                ->first(['lat', 'lng']);
+
+        $user['coordinates'] = [
+            'latitude' => $station->lat ?? null,
+            'longitude' => $station->lng ?? null,
+        ];
+    }
 
     // Save token in database if needed
     // DB::table('users')->where('id', $user['id'])->update(['api_token' => $token]);
