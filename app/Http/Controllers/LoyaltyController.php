@@ -1091,6 +1091,14 @@ class LoyaltyController extends Controller
                 return $saleResponse;
             }
 
+            $saleData = $saleResponse->getData(true);
+            DB::table('lube_documents')
+                ->where('id', $saleData['id'])
+                ->update([
+                    'customer_id' => $validated['customer_id'],
+                    'updated_at' => now(),
+                ]);
+
             $updated = DB::table('loyalty_customer_coupons')
                 ->where('customer_id', $validated['customer_id'])
                 ->where('coupon_id', $validated['coupon_id'])
@@ -1104,7 +1112,6 @@ class LoyaltyController extends Controller
                 abort(409, 'Coupon has already been used.');
             }
 
-            $saleData = $saleResponse->getData(true);
             $saleTotal = DB::table('lube_lines')
                 ->where('document_id', $saleData['id'])
                 ->selectRaw('COALESCE(SUM(line_amount + tax_amount), 0) as total_amount')

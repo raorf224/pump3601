@@ -42,6 +42,7 @@ class LoyaltyLubeSaleTest extends TestCase
             $table->unsignedInteger('shift_id');
             $table->string('doc_type');
             $table->unsignedInteger('account_id')->nullable();
+            $table->unsignedInteger('customer_id')->nullable();
             $table->string('invoice_no')->nullable();
             $table->date('date');
             $table->string('payment_status');
@@ -140,6 +141,7 @@ class LoyaltyLubeSaleTest extends TestCase
         $this->assertDatabaseHas('lube_documents', [
             'id' => 1,
             'account_id' => null,
+            'customer_id' => 15,
         ]);
     }
 }
