@@ -326,17 +326,21 @@ class LubeController extends Controller
         try {
             $docs = DB::table('lube_documents as d')
                 ->join('stations as s', 's.id', '=', 'd.station_id')
-                ->join('accounts as a', function ($join) {
+                ->leftJoin('accounts as a', function ($join) {
                     $join->on('d.account_id', '=', 'a.id')
                         ->orOn('d.account_id', '=', 'a.stationrow_id');
                 })
-
+                ->leftJoin('loyalty_customers as customer', 'customer.id', '=', 'd.customer_id')
                 ->join('employees as e', 'e.station_id', '=', 's.id')
                 ->select(
                     'd.*',
                     's.name as station_name',
                     'a.name as account_name',
-                    DB::raw('(SELECT COALESCE(SUM(ll.line_amount + ll.tax_amount), 0) FROM lube_lines ll WHERE ll.document_id = d.id) as total_amount')
+                    'customer.name as customer_name',
+                    DB::raw('(SELECT p.name FROM lube_lines ll JOIN products p ON p.id = ll.product_id WHERE ll.document_id = d.id ORDER BY ll.id LIMIT 1) as product_name'),
+                    DB::raw('(SELECT COALESCE(SUM(ll.line_amount + ll.tax_amount), 0) FROM lube_lines ll WHERE ll.document_id = d.id) as total_amount'),
+                    DB::raw('COALESCE((SELECT lcl.discount_amount FROM loyalty_coupon_usage_logs lcl WHERE lcl.document_id = d.id ORDER BY lcl.id DESC LIMIT 1), 0) as total_discount'),
+                    DB::raw('COALESCE((SELECT lcl.original_amount FROM loyalty_coupon_usage_logs lcl WHERE lcl.document_id = d.id ORDER BY lcl.id DESC LIMIT 1), (SELECT COALESCE(SUM(ll.line_amount + ll.tax_amount), 0) FROM lube_lines ll WHERE ll.document_id = d.id)) as original_price')
                 )
                 ->where('e.user_id', $id)
                 ->get();
