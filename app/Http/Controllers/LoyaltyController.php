@@ -1151,15 +1151,120 @@ class LoyaltyController extends Controller
 
     public function payLoyaltyLubeSale(Request $request, string $id): JsonResponse
     {
-        abort_unless(
-            DB::table('loyalty_coupon_usage_logs')
-                ->where('document_id', (int) $id)
-                ->exists(),
-            404,
-            'Loyalty coupon sale not found.'
-        );
+        $validated = $request->validate([
+            'payment_status' => ['required', 'in:paid,not_paid,partial'],
+            'shift_id' => ['required', 'integer', 'exists:shifts,id'],
+            'payment_method' => ['nullable', 'in:bank,cash'],
+            'account_id' => [
+                'nullable',
+                'required_if:payment_method,bank',
+                'integer',
+                'exists:accounts,id',
+            ],
+        ]);
+        $paymentMethod = $validated['payment_method'] ?? 'cash';
 
-        return app(LubeController::class)->updatePaymentStatus($request, (int) $id);
+        return DB::transaction(function () use ($validated, $id, $paymentMethod) {
+            $document = DB::table('lube_documents')
+                ->where('id', (int) $id)
+                ->lockForUpdate()
+                ->first();
+
+            if (
+                !$document
+                || !DB::table('loyalty_coupon_usage_logs')
+                    ->where('document_id', (int) $id)
+                    ->exists()
+            ) {
+                return response()->json([
+                    'message' => 'Loyalty coupon sale not found.',
+                ], 404);
+            }
+
+            $totalAmount = round((float) DB::table('lube_lines')
+                ->where('document_id', (int) $id)
+                ->selectRaw('COALESCE(SUM(line_amount + tax_amount), 0) as total_amount')
+                ->value('total_amount'), 2);
+
+            $existingPayment = DB::table('ammount_paid')
+                ->where('lube_id', (int) $id)
+                ->where('type', 'debit')
+                ->first();
+
+            if (
+                $paymentMethod === 'bank'
+                && !empty($validated['account_id'])
+                && !$existingPayment
+            ) {
+                $currentBalance = DB::table('site_total_ammount')
+                    ->where('station_id', $document->station_id)
+                    ->where('account_id', $validated['account_id'])
+                    ->orderByDesc('created_at')
+                    ->lockForUpdate()
+                    ->first();
+                $availableBalance = (float) ($currentBalance->amount ?? 0);
+
+                if ($availableBalance < $totalAmount) {
+                    return response()->json([
+                        'message' => 'Insufficient balance for full payment',
+                        'available_balance' => $availableBalance,
+                        'required_amount' => $totalAmount,
+                        'short_by' => $totalAmount - $availableBalance,
+                    ], 400);
+                }
+            }
+
+            DB::table('lube_documents')
+                ->where('id', (int) $id)
+                ->update([
+                    'payment_status' => $validated['payment_status'],
+                    'updated_at' => now(),
+                ]);
+
+            if (
+                $paymentMethod === 'bank'
+                && !empty($validated['account_id'])
+                && !$existingPayment
+            ) {
+                $previousAmount = (float) (DB::table('site_total_ammount')
+                    ->where('station_id', $document->station_id)
+                    ->where('account_id', $validated['account_id'])
+                    ->orderByDesc('created_at')
+                    ->value('amount') ?? 0);
+
+                DB::table('site_total_ammount')->insert([
+                    'station_id' => $document->station_id,
+                    'account_id' => $validated['account_id'],
+                    'amount' => $previousAmount - $totalAmount,
+                    'previous_amount' => $previousAmount,
+                    'date' => now(),
+                    'created_at' => now(),
+                ]);
+            }
+
+            if ($validated['payment_status'] === 'paid' && !$existingPayment) {
+                DB::table('ammount_paid')->insert([
+                    'lube_id' => (int) $id,
+                    'account_id' => $paymentMethod === 'bank'
+                        ? $validated['account_id']
+                        : null,
+                    'shift_id' => $validated['shift_id'],
+                    'type' => 'debit',
+                    'method' => $paymentMethod,
+                    'ammount' => $totalAmount,
+                    'date' => now(),
+                    'total_ammount' => $totalAmount,
+                    'created_at' => now(),
+                ]);
+            }
+
+            return response()->json([
+                'message' => 'Payment status updated successfully',
+                'payment_status' => $validated['payment_status'],
+                'total_amount' => $totalAmount,
+                'bank_balance_updated' => $paymentMethod === 'bank' ? 'yes' : 'no',
+            ]);
+        });
     }
 
     public function updateCustomer(Request $request, string $id): JsonResponse

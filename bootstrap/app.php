@@ -15,6 +15,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->validateCsrfTokens(except: [
             'api/lubes/check-stock',
             'api/lubes',
+            'api/loyalty/lubes/*',
         ]);
 
         $middleware->alias([

@@ -16,6 +16,9 @@ class LoyaltyLubeSaleTest extends TestCase
         Schema::create('stations', function (Blueprint $table) {
             $table->increments('id');
         });
+        Schema::create('shifts', function (Blueprint $table) {
+            $table->increments('id');
+        });
         Schema::create('loyalty_customers', function (Blueprint $table) {
             $table->increments('id');
             $table->string('status');
@@ -78,11 +81,24 @@ class LoyaltyLubeSaleTest extends TestCase
             $table->timestamp('used_at');
             $table->timestamps();
         });
+        Schema::create('ammount_paid', function (Blueprint $table) {
+            $table->increments('id');
+            $table->unsignedInteger('lube_id');
+            $table->unsignedInteger('account_id')->nullable();
+            $table->unsignedInteger('shift_id');
+            $table->string('type');
+            $table->string('method');
+            $table->decimal('ammount', 14, 2);
+            $table->dateTime('date');
+            $table->decimal('total_ammount', 14, 2);
+            $table->timestamp('created_at')->nullable();
+        });
     }
 
     protected function tearDown(): void
     {
         Schema::dropIfExists('loyalty_coupon_usage_logs');
+        Schema::dropIfExists('ammount_paid');
         Schema::dropIfExists('lube_inventory');
         Schema::dropIfExists('lube_lines');
         Schema::dropIfExists('lube_documents');
@@ -90,6 +106,7 @@ class LoyaltyLubeSaleTest extends TestCase
         Schema::dropIfExists('coupons');
         Schema::dropIfExists('loyalty_customers');
         Schema::dropIfExists('stations');
+        Schema::dropIfExists('shifts');
 
         parent::tearDown();
     }
@@ -197,6 +214,68 @@ class LoyaltyLubeSaleTest extends TestCase
         $this->assertDatabaseHas('loyalty_coupon_usage_logs', [
             'document_id' => 1,
             'customer_id' => 15,
+        ]);
+    }
+
+    public function test_loyalty_lube_payment_route_updates_sale_without_authentication(): void
+    {
+        DB::table('stations')->insert(['id' => 42]);
+        DB::table('shifts')->insert(['id' => 476]);
+        DB::table('lube_documents')->insert([
+            'id' => 1,
+            'station_id' => 42,
+            'shift_id' => 476,
+            'doc_type' => 'sale',
+            'account_id' => null,
+            'customer_id' => 6,
+            'invoice_no' => '11222',
+            'date' => now()->toDateString(),
+            'payment_status' => 'not_paid',
+            'created_by' => 105,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        DB::table('lube_lines')->insert([
+            'document_id' => 1,
+            'product_id' => 11,
+            'qty' => 15,
+            'unit_price' => 3000,
+            'tax_percent' => 0,
+            'line_amount' => 45000,
+            'tax_amount' => 0,
+            'created_at' => now(),
+        ]);
+        DB::table('loyalty_coupon_usage_logs')->insert([
+            'coupon_id' => 3,
+            'station_id' => 42,
+            'customer_id' => 15,
+            'document_id' => 1,
+            'original_amount' => 45000,
+            'discount_amount' => 0,
+            'paid_amount' => 45000,
+            'used_at' => now(),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $this->putJson('/api/loyalty/lubes/1/payment-status', [
+            'payment_status' => 'paid',
+            'shift_id' => 476,
+        ])
+            ->assertOk()
+            ->assertJsonPath('payment_status', 'paid')
+            ->assertJsonPath('total_amount', 45000);
+
+        $this->assertDatabaseHas('lube_documents', [
+            'id' => 1,
+            'payment_status' => 'paid',
+        ]);
+        $this->assertDatabaseHas('ammount_paid', [
+            'lube_id' => 1,
+            'shift_id' => 476,
+            'type' => 'debit',
+            'method' => 'cash',
+            'ammount' => 45000,
         ]);
     }
 }
