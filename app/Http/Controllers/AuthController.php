@@ -130,8 +130,9 @@ public function applogin(Request $request)
             ? null
             : DB::table('stations')
                 ->where('id', $user['station_id'])
-                ->first(['lat', 'lng']);
+                ->first(['name', 'lat', 'lng']);
 
+        $user['station_name'] = $station->name ?? null;
         $user['coordinates'] = [
             'latitude' => $station->lat ?? null,
             'longitude' => $station->lng ?? null,
