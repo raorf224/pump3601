@@ -144,4 +144,59 @@ class LoyaltyLubeSaleTest extends TestCase
             'customer_id' => 15,
         ]);
     }
+
+    public function test_coupon_lube_sale_separates_document_customer_from_loyalty_customer(): void
+    {
+        DB::table('stations')->insert(['id' => 42]);
+        DB::table('loyalty_customers')->insert([
+            'id' => 15,
+            'status' => 'active',
+        ]);
+        DB::table('coupons')->insert([
+            'id' => 3,
+            'name' => 'Lube discount',
+            'coupon_type' => 'percent',
+            'value' => 10,
+            'status' => 'active',
+            'valid_from' => now()->toDateString(),
+            'valid_to' => now()->addDay()->toDateString(),
+        ]);
+        DB::table('loyalty_customer_coupons')->insert([
+            'customer_id' => 15,
+            'coupon_id' => 3,
+            'is_used' => '0',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $this->postJson('/api/loyalty/lubes', [
+            'loyalty_customer_id' => 15,
+            'customer_id' => 6,
+            'coupon_id' => 3,
+            'station_id' => 42,
+            'shift_id' => 476,
+            'doc_type' => 'sale',
+            'invoice_no' => '11222',
+            'date' => now()->toDateString(),
+            'payment_status' => 'not_paid',
+            'created_by' => 105,
+            'lines' => [[
+                'product_id' => 11,
+                'qty' => 15,
+                'unit_price' => 3000,
+                'tax_percent' => 0,
+            ]],
+        ])
+            ->assertCreated()
+            ->assertJsonPath('id', 1);
+
+        $this->assertDatabaseHas('lube_documents', [
+            'id' => 1,
+            'customer_id' => 6,
+        ]);
+        $this->assertDatabaseHas('loyalty_coupon_usage_logs', [
+            'document_id' => 1,
+            'customer_id' => 15,
+        ]);
+    }
 }

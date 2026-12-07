@@ -991,8 +991,12 @@ class LoyaltyController extends Controller
 
     public function storeLubeSaleWithCoupon(Request $request): JsonResponse
     {
+        $hasLoyaltyCustomerId = $request->filled('loyalty_customer_id');
         $validated = $request->validate([
-            'customer_id' => ['required', 'integer', 'exists:loyalty_customers,id'],
+            'loyalty_customer_id' => ['nullable', 'integer', 'exists:loyalty_customers,id'],
+            'customer_id' => $hasLoyaltyCustomerId
+                ? ['nullable', 'integer']
+                : ['required', 'integer', 'exists:loyalty_customers,id'],
             'coupon_id' => ['required', 'integer', 'exists:coupons,id'],
             'station_id' => ['required', 'integer', 'exists:stations,id'],
             'shift_id' => ['required', 'integer'],
@@ -1009,10 +1013,12 @@ class LoyaltyController extends Controller
             'lines.*.unit_price' => ['required', 'numeric', 'min:0'],
             'lines.*.tax_percent' => ['nullable', 'numeric', 'min:0', 'max:100'],
         ]);
+        $loyaltyCustomerId = (int) ($validated['loyalty_customer_id'] ?? $validated['customer_id']);
+        $documentCustomerId = $validated['customer_id'] ?? null;
 
-        return DB::transaction(function () use ($request, $validated) {
+        return DB::transaction(function () use ($request, $validated, $loyaltyCustomerId, $documentCustomerId) {
             $customer = DB::table('loyalty_customers')
-                ->where('id', $validated['customer_id'])
+                ->where('id', $loyaltyCustomerId)
                 ->lockForUpdate()
                 ->first();
 
@@ -1024,7 +1030,7 @@ class LoyaltyController extends Controller
 
             $coupon = DB::table('loyalty_customer_coupons as customer_coupon')
                 ->join('coupons', 'coupons.id', '=', 'customer_coupon.coupon_id')
-                ->where('customer_coupon.customer_id', $validated['customer_id'])
+                ->where('customer_coupon.customer_id', $loyaltyCustomerId)
                 ->where('customer_coupon.coupon_id', $validated['coupon_id'])
                 ->where('customer_coupon.is_used', '0')
                 ->where('coupons.status', 'active')
@@ -1095,12 +1101,12 @@ class LoyaltyController extends Controller
             DB::table('lube_documents')
                 ->where('id', $saleData['id'])
                 ->update([
-                    'customer_id' => $validated['customer_id'],
+                    'customer_id' => $documentCustomerId,
                     'updated_at' => now(),
                 ]);
 
             $updated = DB::table('loyalty_customer_coupons')
-                ->where('customer_id', $validated['customer_id'])
+                ->where('customer_id', $loyaltyCustomerId)
                 ->where('coupon_id', $validated['coupon_id'])
                 ->where('is_used', '0')
                 ->update([
@@ -1123,7 +1129,7 @@ class LoyaltyController extends Controller
             DB::table('loyalty_coupon_usage_logs')->insert([
                 'coupon_id' => $coupon->id,
                 'station_id' => $validated['station_id'],
-                'customer_id' => $validated['customer_id'],
+                'customer_id' => $loyaltyCustomerId,
                 'document_id' => $saleData['id'],
                 'original_amount' => $originalAmount,
                 'discount_amount' => $actualDiscount,
