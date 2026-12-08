@@ -2230,6 +2230,105 @@ class LoyaltyController extends Controller
             ->get()
             ->keyBy('sale_date');
 
+        $fuelRecords = DB::table('fuel_used as usage')
+            ->leftJoin('products as product', 'product.id', '=', 'usage.product_id')
+            ->leftJoin('loyalty_customers as customer', 'customer.id', '=', 'usage.customer_id')
+            ->leftJoin('stations as station', 'station.id', '=', 'usage.station_id')
+            ->where('usage.station_id', $validated['station_id'])
+            ->when($validated['from'] ?? null, function ($query, $from) {
+                $query->whereDate('usage.created_at', '>=', $from);
+            })
+            ->when($validated['to'] ?? null, function ($query, $to) {
+                $query->whereDate('usage.created_at', '<=', $to);
+            })
+            ->select([
+                'usage.id as transaction_id',
+                'usage.station_id',
+                'station.name as station_name',
+                'usage.customer_id',
+                'customer.name as customer_name',
+                'usage.product_id',
+                'product.name as product_name',
+                'usage.liters_consumed as quantity',
+                'usage.fuel_price',
+                'usage.after_discount',
+                'usage.discount_amount',
+                'usage.created_at as sale_date',
+            ])
+            ->orderByDesc('usage.created_at')
+            ->orderByDesc('usage.id')
+            ->get()
+            ->map(function ($record) {
+                $hasPrice = $record->after_discount !== null;
+                $record->type = 'fuel';
+                $record->quantity = (float) $record->quantity;
+                $record->fuel_price = $record->fuel_price !== null
+                    ? (float) $record->fuel_price
+                    : null;
+                $record->after_discount = $record->after_discount !== null
+                    ? (float) $record->after_discount
+                    : null;
+                $record->discount_amount = $record->discount_amount !== null
+                    ? (float) $record->discount_amount
+                    : null;
+                $record->after_discount_total = $hasPrice
+                    ? round($record->after_discount * $record->quantity, 2)
+                    : null;
+
+                return $record;
+            });
+
+        $lubeRecords = DB::table('lube_documents as document')
+            ->leftJoin('stations as station', 'station.id', '=', 'document.station_id')
+            ->leftJoin('loyalty_customers as customer', 'customer.id', '=', 'document.customer_id')
+            ->leftJoinSub($lineTotals, 'line_totals', function ($join) {
+                $join->on('line_totals.document_id', '=', 'document.id');
+            })
+            ->leftJoinSub($latestUsageLogs, 'latest_usage_log', function ($join) {
+                $join->on('latest_usage_log.document_id', '=', 'document.id');
+            })
+            ->leftJoin('loyalty_coupon_usage_logs as usage_log', 'usage_log.id', '=', 'latest_usage_log.latest_log_id')
+            ->where('document.station_id', $validated['station_id'])
+            ->where('document.doc_type', 'sale')
+            ->when($validated['from'] ?? null, function ($query, $from) {
+                $query->whereDate('document.date', '>=', $from);
+            })
+            ->when($validated['to'] ?? null, function ($query, $to) {
+                $query->whereDate('document.date', '<=', $to);
+            })
+            ->select([
+                'document.id as transaction_id',
+                'document.station_id',
+                'station.name as station_name',
+                'document.customer_id',
+                'customer.name as customer_name',
+                'document.date as sale_date',
+            ])
+            ->selectSub(function ($query) {
+                $query->from('lube_lines as line')
+                    ->join('products as product', 'product.id', '=', 'line.product_id')
+                    ->select('product.name')
+                    ->whereColumn('line.document_id', 'document.id')
+                    ->orderBy('line.id')
+                    ->limit(1);
+            }, 'product_name')
+            ->selectRaw('COALESCE(usage_log.paid_amount, line_totals.lines_total, 0) as after_discount_total')
+            ->orderByDesc('document.date')
+            ->orderByDesc('document.id')
+            ->get()
+            ->map(function ($record) {
+                $record->type = 'lube';
+                $record->quantity = null;
+                $record->after_discount_total = round((float) $record->after_discount_total, 2);
+
+                return $record;
+            });
+
+        $records = $fuelRecords
+            ->concat($lubeRecords)
+            ->sortByDesc('sale_date')
+            ->values();
+
         $trendDates = $fuelDaily->keys()
             ->merge($lubeDaily->keys())
             ->unique()
@@ -2277,6 +2376,7 @@ class LoyaltyController extends Controller
                 ),
             ],
             'sales_trend' => $salesTrend,
+            'records' => $records,
         ]);
     }
 
