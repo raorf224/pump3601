@@ -485,4 +485,74 @@ class FuelDiscountRequestTest extends TestCase
             ->assertUnprocessable()
             ->assertJsonValidationErrors('to');
     }
+
+    public function test_dealer_fuel_transaction_history_needs_no_token_and_filters_all_customers_by_date(): void
+    {
+        $otherCustomerId = DB::table('loyalty_customers')->insertGetId([
+            'name' => 'Another Customer',
+            'status' => 'active',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        DB::table('products')->insert([
+            'id' => 1,
+            'name' => 'Petrol',
+            'category' => 'fuel',
+        ]);
+        DB::table('fuel_used')->insert([
+            [
+                'customer_id' => $this->customerId,
+                'product_id' => 1,
+                'liters_consumed' => 2,
+                'discount_rate_per_liter' => 5,
+                'discount_amount' => 10,
+                'fuel_price' => '100',
+                'after_discount' => '95',
+                'created_at' => '2026-12-01 10:00:00',
+            ],
+            [
+                'customer_id' => $otherCustomerId,
+                'product_id' => 1,
+                'liters_consumed' => 3,
+                'discount_rate_per_liter' => 5,
+                'discount_amount' => 15,
+                'fuel_price' => '150',
+                'after_discount' => '145',
+                'created_at' => '2026-12-02 10:00:00',
+            ],
+            [
+                'customer_id' => $this->customerId,
+                'product_id' => 1,
+                'liters_consumed' => 4,
+                'discount_rate_per_liter' => 5,
+                'discount_amount' => 20,
+                'fuel_price' => '200',
+                'after_discount' => '195',
+                'created_at' => '2026-12-03 10:00:00',
+            ],
+        ]);
+
+        $this->getJson('/api/loyalty/fuel-transactions?from=2026-12-02&to=2026-12-03')
+            ->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonCount(2, 'data')
+            ->assertJsonPath('data.0.customer_name', 'Test Customer')
+            ->assertJsonPath('data.0.product_name', 'Petrol')
+            ->assertJsonPath('data.0.original_total', 800)
+            ->assertJsonPath('data.0.after_discount_total', 780)
+            ->assertJsonPath('header.total_discount_count', 2)
+            ->assertJsonPath('header.total_liters_consumed', 7)
+            ->assertJsonPath('header.total_original_price', 1250)
+            ->assertJsonPath('header.total_after_discount', 1215)
+            ->assertJsonPath('header.total_discount_amount', 35);
+
+        $this->getJson('/api/loyalty/fuel-transactions?from=2026-12-04&to=2026-12-05')
+            ->assertOk()
+            ->assertJsonCount(0, 'data')
+            ->assertJsonPath('header.total_liters_consumed', 0);
+
+        $this->getJson('/api/loyalty/fuel-transactions?from=2026-12-03&to=2026-12-01')
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('to');
+    }
 }

@@ -2063,6 +2063,92 @@ class LoyaltyController extends Controller
         ]);
     }
 
+    public function dealerFuelTransactions(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'from' => ['sometimes', 'nullable', 'date_format:Y-m-d'],
+            'to' => ['sometimes', 'nullable', 'date_format:Y-m-d'],
+        ]);
+
+        if (
+            !empty($validated['from'])
+            && !empty($validated['to'])
+            && $validated['to'] < $validated['from']
+        ) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'to' => ['The to date must be on or after the from date.'],
+            ]);
+        }
+
+        $transactions = DB::table('fuel_used as usage')
+            ->leftJoin('products as product', 'product.id', '=', 'usage.product_id')
+            ->leftJoin('loyalty_customers as customer', 'customer.id', '=', 'usage.customer_id')
+            ->when($validated['from'] ?? null, function ($query, $from) {
+                $query->whereDate('usage.created_at', '>=', $from);
+            })
+            ->when($validated['to'] ?? null, function ($query, $to) {
+                $query->whereDate('usage.created_at', '<=', $to);
+            })
+            ->select([
+                'usage.id as transaction_id',
+                'usage.request_id',
+                'usage.customer_id',
+                'customer.name as customer_name',
+                'usage.product_id',
+                'product.name as product_name',
+                'usage.liters_consumed',
+                'usage.fuel_price',
+                'usage.after_discount',
+                'usage.discount_rate_per_liter',
+                'usage.discount_amount',
+                'usage.created_at',
+            ])
+            ->orderByDesc('usage.created_at')
+            ->orderByDesc('usage.id')
+            ->get()
+            ->map(function ($transaction) {
+                $litersConsumed = (float) $transaction->liters_consumed;
+                $hasPrices = $transaction->fuel_price !== null && $transaction->after_discount !== null;
+                $fuelPrice = $transaction->fuel_price !== null
+                    ? (float) $transaction->fuel_price
+                    : null;
+                $afterDiscount = $transaction->after_discount !== null
+                    ? (float) $transaction->after_discount
+                    : null;
+
+                $transaction->fuel_price = $fuelPrice;
+                $transaction->after_discount = $afterDiscount;
+                $transaction->original_total = $hasPrices
+                    ? round($fuelPrice * $litersConsumed, 2)
+                    : null;
+                $transaction->after_discount_total = $hasPrices
+                    ? round($afterDiscount * $litersConsumed, 2)
+                    : null;
+
+                return $transaction;
+            });
+
+        return response()->json([
+            'success' => true,
+            'header' => [
+                'total_discount_count' => $transactions->count(),
+                'total_liters_consumed' => round(
+                    $transactions->sum(function ($transaction) {
+                        return (float) $transaction->liters_consumed;
+                    }),
+                    2
+                ),
+                'total_original_price' => round($transactions->sum('original_total'), 2),
+                'total_after_discount' => round($transactions->sum('after_discount_total'), 2),
+                'total_discount_amount' => round(
+                    $transactions->sum('original_total') - $transactions->sum('after_discount_total'),
+                    2
+                ),
+            ],
+            'data' => $transactions,
+        ]);
+    }
+
     public function loginCustomer(Request $request): JsonResponse
     {
         $validated = $request->validate([

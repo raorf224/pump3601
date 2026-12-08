@@ -126,6 +126,7 @@ Route::post('/loyalty/customers/{id}/fuel-discount-requests', [LoyaltyController
     ->whereNumber('id');
 Route::post('/loyalty/fuel-transactions', [LoyaltyController::class, 'createFuelTransaction'])
     ->middleware('throttle:30,1');
+Route::get('/loyalty/fuel-transactions', [LoyaltyController::class, 'dealerFuelTransactions']);
 Route::get('/loyalty/customers/fuel-transactions', [LoyaltyController::class, 'customerFuelTransactions']);
 Route::put('/loyalty/customers/{id}/password', [LoyaltyController::class, 'changeCustomerPassword'])->whereNumber('id');
 Route::post('/loyalty/lubes', [LoyaltyController::class, 'storeLubeSaleWithCoupon']);
