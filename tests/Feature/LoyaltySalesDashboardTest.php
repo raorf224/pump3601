@@ -183,5 +183,13 @@ class LoyaltySalesDashboardTest extends TestCase
         $this->assertSame('Lube Customer', $couponLubeRecord['customer_name']);
         $this->assertSame('Lube Oil', $couponLubeRecord['product_name']);
         $this->assertEquals(80, $couponLubeRecord['after_discount_total']);
+
+        $this->getJson('/api/loyalty/sales-trend?station_id=42&from=2026-12-01&to=2026-12-02')
+            ->assertOk()
+            ->assertJsonPath('station_id', 42)
+            ->assertJsonPath('sales_trend.0.total_after_discount', 270)
+            ->assertJsonPath('sales_trend.1.total_after_discount', 50)
+            ->assertJsonMissingPath('summary')
+            ->assertJsonMissingPath('records');
     }
 }
