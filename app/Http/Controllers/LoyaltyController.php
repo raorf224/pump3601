@@ -1791,6 +1791,7 @@ class LoyaltyController extends Controller
         $validated = $request->validate([
             'qr_payload' => ['required', 'string', 'max:2048'],
             'product_id' => ['required', 'integer', 'exists:products,id'],
+            'station_id' => ['sometimes', 'nullable', 'integer', 'exists:stations,id'],
             'liters_consumed' => ['required', 'numeric', 'gt:0', 'max:9999999999.99'],
             'fuel_price' => ['required', 'numeric', 'min:0', 'max:9999999999.99'],
         ]);
@@ -1918,6 +1919,7 @@ class LoyaltyController extends Controller
             $fuelUsageId = DB::table('fuel_used')->insertGetId([
                 'customer_id' => $fuelRequest->customer_id,
                 'product_id' => $product->id,
+                'station_id' => $validated['station_id'] ?? null,
                 'liters_consumed' => $litersConsumed,
                 'request_id' => $fuelRequest->id,
                 'discount_rate_per_liter' => $discountRate,
@@ -1947,6 +1949,9 @@ class LoyaltyController extends Controller
                     'transaction_id' => $fuelUsageId,
                     'request_id' => (int) $fuelRequest->id,
                     'customer_id' => (int) $fuelRequest->customer_id,
+                    'station_id' => isset($validated['station_id'])
+                        ? (int) $validated['station_id']
+                        : null,
                     'product_id' => (int) $product->id,
                     'product_name' => $product->name,
                     'liters_consumed' => $litersConsumed,
@@ -2066,6 +2071,7 @@ class LoyaltyController extends Controller
     public function dealerFuelTransactions(Request $request): JsonResponse
     {
         $validated = $request->validate([
+            'station_id' => ['required', 'integer', 'exists:stations,id'],
             'from' => ['sometimes', 'nullable', 'date_format:Y-m-d'],
             'to' => ['sometimes', 'nullable', 'date_format:Y-m-d'],
         ]);
@@ -2083,6 +2089,8 @@ class LoyaltyController extends Controller
         $transactions = DB::table('fuel_used as usage')
             ->leftJoin('products as product', 'product.id', '=', 'usage.product_id')
             ->leftJoin('loyalty_customers as customer', 'customer.id', '=', 'usage.customer_id')
+            ->leftJoin('stations as station', 'station.id', '=', 'usage.station_id')
+            ->where('usage.station_id', $validated['station_id'])
             ->when($validated['from'] ?? null, function ($query, $from) {
                 $query->whereDate('usage.created_at', '>=', $from);
             })
@@ -2094,6 +2102,8 @@ class LoyaltyController extends Controller
                 'usage.request_id',
                 'usage.customer_id',
                 'customer.name as customer_name',
+                'usage.station_id',
+                'station.name as station_name',
                 'usage.product_id',
                 'product.name as product_name',
                 'usage.liters_consumed',

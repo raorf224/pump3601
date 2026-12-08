@@ -23,6 +23,10 @@ class FuelDiscountRequestTest extends TestCase
             $table->string('status');
             $table->timestamps();
         });
+        Schema::create('stations', function (Blueprint $table) {
+            $table->increments('id');
+            $table->string('name')->nullable();
+        });
         Schema::create('loyalty_customer_access_tokens', function (Blueprint $table) {
             $table->id();
             $table->unsignedBigInteger('customer_id')->index();
@@ -66,6 +70,7 @@ class FuelDiscountRequestTest extends TestCase
             $table->id();
             $table->unsignedBigInteger('customer_id');
             $table->integer('product_id');
+            $table->unsignedInteger('station_id')->nullable();
             $table->decimal('liters_consumed', 12, 2);
             $table->unsignedBigInteger('request_id')->nullable()->unique();
             $table->decimal('discount_rate_per_liter', 12, 2)->nullable();
@@ -108,6 +113,7 @@ class FuelDiscountRequestTest extends TestCase
     protected function tearDown(): void
     {
         Schema::dropIfExists('fuel_used');
+        Schema::dropIfExists('stations');
         Schema::dropIfExists('request_for_discount');
         Schema::dropIfExists('products');
         Schema::dropIfExists('fuel_discount_assignments');
@@ -293,11 +299,13 @@ class FuelDiscountRequestTest extends TestCase
             'name' => 'Petrol',
             'category' => 'fuel',
         ]);
+        DB::table('stations')->insert(['id' => 42, 'name' => 'Test Station']);
         $qrPayload = $qrResponse->json('data.qr_payload');
 
         $response = $this->postJson('/api/loyalty/fuel-transactions', [
             'qr_payload' => $qrPayload,
             'product_id' => $productId,
+            'station_id' => 42,
             'liters_consumed' => 4.5,
             'fuel_price' => 250,
         ])
@@ -316,6 +324,7 @@ class FuelDiscountRequestTest extends TestCase
 
         $this->assertDatabaseHas('fuel_used', [
             'id' => $response->json('data.transaction_id'),
+            'station_id' => 42,
             'fuel_price' => '250.00',
             'after_discount' => '245.00',
         ]);
@@ -488,6 +497,10 @@ class FuelDiscountRequestTest extends TestCase
 
     public function test_dealer_fuel_transaction_history_needs_no_token_and_filters_all_customers_by_date(): void
     {
+        DB::table('stations')->insert([
+            ['id' => 42, 'name' => 'Station 42'],
+            ['id' => 43, 'name' => 'Station 43'],
+        ]);
         $otherCustomerId = DB::table('loyalty_customers')->insertGetId([
             'name' => 'Another Customer',
             'status' => 'active',
@@ -503,6 +516,7 @@ class FuelDiscountRequestTest extends TestCase
             [
                 'customer_id' => $this->customerId,
                 'product_id' => 1,
+                'station_id' => 42,
                 'liters_consumed' => 2,
                 'discount_rate_per_liter' => 5,
                 'discount_amount' => 10,
@@ -513,6 +527,7 @@ class FuelDiscountRequestTest extends TestCase
             [
                 'customer_id' => $otherCustomerId,
                 'product_id' => 1,
+                'station_id' => 42,
                 'liters_consumed' => 3,
                 'discount_rate_per_liter' => 5,
                 'discount_amount' => 15,
@@ -523,6 +538,7 @@ class FuelDiscountRequestTest extends TestCase
             [
                 'customer_id' => $this->customerId,
                 'product_id' => 1,
+                'station_id' => 43,
                 'liters_consumed' => 4,
                 'discount_rate_per_liter' => 5,
                 'discount_amount' => 20,
@@ -532,26 +548,33 @@ class FuelDiscountRequestTest extends TestCase
             ],
         ]);
 
-        $this->getJson('/api/loyalty/fuel-transactions?from=2026-12-02&to=2026-12-03')
+        $this->getJson('/api/loyalty/fuel-transactions?station_id=42&from=2026-12-01&to=2026-12-02')
             ->assertOk()
             ->assertJsonPath('success', true)
             ->assertJsonCount(2, 'data')
-            ->assertJsonPath('data.0.customer_name', 'Test Customer')
+            ->assertJsonPath('data.0.station_id', 42)
+            ->assertJsonPath('data.0.station_name', 'Station 42')
+            ->assertJsonPath('data.0.customer_name', 'Another Customer')
             ->assertJsonPath('data.0.product_name', 'Petrol')
-            ->assertJsonPath('data.0.original_total', 800)
-            ->assertJsonPath('data.0.after_discount_total', 780)
+            ->assertJsonPath('data.0.original_total', 450)
+            ->assertJsonPath('data.0.after_discount_total', 435)
             ->assertJsonPath('header.total_discount_count', 2)
-            ->assertJsonPath('header.total_liters_consumed', 7)
-            ->assertJsonPath('header.total_original_price', 1250)
-            ->assertJsonPath('header.total_after_discount', 1215)
-            ->assertJsonPath('header.total_discount_amount', 35);
+            ->assertJsonPath('header.total_liters_consumed', 5)
+            ->assertJsonPath('header.total_original_price', 650)
+            ->assertJsonPath('header.total_after_discount', 625)
+            ->assertJsonPath('header.total_discount_amount', 25);
 
-        $this->getJson('/api/loyalty/fuel-transactions?from=2026-12-04&to=2026-12-05')
+        $this->getJson('/api/loyalty/fuel-transactions?station_id=43&from=2026-12-01&to=2026-12-03')
             ->assertOk()
-            ->assertJsonCount(0, 'data')
-            ->assertJsonPath('header.total_liters_consumed', 0);
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.station_id', 43)
+            ->assertJsonPath('header.total_liters_consumed', 4);
 
-        $this->getJson('/api/loyalty/fuel-transactions?from=2026-12-03&to=2026-12-01')
+        $this->getJson('/api/loyalty/fuel-transactions')
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('station_id');
+
+        $this->getJson('/api/loyalty/fuel-transactions?station_id=42&from=2026-12-03&to=2026-12-01')
             ->assertUnprocessable()
             ->assertJsonValidationErrors('to');
     }
