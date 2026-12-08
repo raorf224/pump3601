@@ -36,6 +36,7 @@ class LubeEmployeeDocumentsTest extends TestCase
             $table->unsignedInteger('station_id');
             $table->unsignedInteger('account_id')->nullable();
             $table->unsignedInteger('customer_id')->nullable();
+            $table->date('date')->nullable();
         });
         Schema::create('products', function (Blueprint $table) {
             $table->increments('id');
@@ -81,8 +82,20 @@ class LubeEmployeeDocumentsTest extends TestCase
             ['id' => 12, 'name' => 'Engine Oil'],
         ]);
         DB::table('lube_documents')->insert([
-            ['id' => 9, 'station_id' => 42, 'account_id' => 40, 'customer_id' => null],
-            ['id' => 10, 'station_id' => 42, 'account_id' => null, 'customer_id' => 22],
+            [
+                'id' => 9,
+                'station_id' => 42,
+                'account_id' => 40,
+                'customer_id' => null,
+                'date' => '2026-11-01',
+            ],
+            [
+                'id' => 10,
+                'station_id' => 42,
+                'account_id' => null,
+                'customer_id' => 22,
+                'date' => '2026-11-26',
+            ],
         ]);
         DB::table('lube_lines')->insert([
             ['document_id' => 9, 'product_id' => 11, 'line_amount' => 165000, 'tax_amount' => 0],
@@ -110,5 +123,40 @@ class LubeEmployeeDocumentsTest extends TestCase
         $this->assertEquals(35000, (float) $documents[10]['total_discount']);
         $this->assertEquals(200000, (float) $documents[10]['original_price']);
         $this->assertEquals(165000, (float) $documents[10]['total_amount']);
+    }
+
+    public function test_employee_lube_documents_accept_inclusive_from_and_to_filters(): void
+    {
+        DB::table('stations')->insert(['id' => 42, 'name' => 'P2P-Demo']);
+        DB::table('employees')->insert(['user_id' => 134, 'station_id' => 42]);
+        DB::table('lube_documents')->insert([
+            [
+                'id' => 9,
+                'station_id' => 42,
+                'date' => '2026-11-01',
+            ],
+            [
+                'id' => 10,
+                'station_id' => 42,
+                'date' => '2026-11-26',
+            ],
+        ]);
+
+        $this->getJson('/api/lubes/employee/134?from=2026-11-26&to=2026-11-26')
+            ->assertOk()
+            ->assertJsonCount(1)
+            ->assertJsonPath('0.id', 10);
+
+        $this->getJson('/api/lubes/employee/134?from=2026-11-26')
+            ->assertOk()
+            ->assertJsonCount(1)
+            ->assertJsonPath('0.id', 10);
+    }
+
+    public function test_employee_lube_documents_rejects_reversed_date_range(): void
+    {
+        $this->getJson('/api/lubes/employee/134?from=2026-11-27&to=2026-11-26')
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('to');
     }
 }

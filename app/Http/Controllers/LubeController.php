@@ -321,8 +321,23 @@ class LubeController extends Controller
     }
 
     // ✅ 10. Get by employee
-    public function getByEmployee($id)
+    public function getByEmployee(Request $request, $id)
     {
+        $validated = $request->validate([
+            'from' => ['sometimes', 'nullable', 'date_format:Y-m-d'],
+            'to' => ['sometimes', 'nullable', 'date_format:Y-m-d'],
+        ]);
+
+        if (
+            !empty($validated['from'])
+            && !empty($validated['to'])
+            && $validated['to'] < $validated['from']
+        ) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'to' => ['The to date must be on or after the from date.'],
+            ]);
+        }
+
         try {
             $docs = DB::table('lube_documents as d')
                 ->join('stations as s', 's.id', '=', 'd.station_id')
@@ -343,6 +358,12 @@ class LubeController extends Controller
                     DB::raw('COALESCE((SELECT lcl.original_amount FROM loyalty_coupon_usage_logs lcl WHERE lcl.document_id = d.id ORDER BY lcl.id DESC LIMIT 1), (SELECT COALESCE(SUM(ll.line_amount + ll.tax_amount), 0) FROM lube_lines ll WHERE ll.document_id = d.id)) as original_price')
                 )
                 ->where('e.user_id', $id)
+                ->when($validated['from'] ?? null, function ($query, $from) {
+                    $query->whereDate('d.date', '>=', $from);
+                })
+                ->when($validated['to'] ?? null, function ($query, $to) {
+                    $query->whereDate('d.date', '<=', $to);
+                })
                 ->get();
 
             return response()->json($docs);
