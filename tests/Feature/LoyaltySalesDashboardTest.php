@@ -42,6 +42,7 @@ class LoyaltySalesDashboardTest extends TestCase
             $table->unsignedInteger('customer_id')->nullable();
             $table->string('doc_type');
             $table->date('date');
+            $table->string('payment_status')->nullable();
         });
         Schema::create('lube_lines', function (Blueprint $table) {
             $table->increments('id');
@@ -114,6 +115,7 @@ class LoyaltySalesDashboardTest extends TestCase
                 'customer_id' => 2,
                 'doc_type' => 'sale',
                 'date' => '2026-12-01',
+                'payment_status' => 'not_paid',
             ],
             [
                 'id' => 2,
@@ -121,6 +123,7 @@ class LoyaltySalesDashboardTest extends TestCase
                 'customer_id' => 2,
                 'doc_type' => 'sale',
                 'date' => '2026-12-02',
+                'payment_status' => 'not_paid',
             ],
             [
                 'id' => 3,
@@ -128,6 +131,7 @@ class LoyaltySalesDashboardTest extends TestCase
                 'customer_id' => 2,
                 'doc_type' => 'purchase',
                 'date' => '2026-12-01',
+                'payment_status' => 'not_paid',
             ],
             [
                 'id' => 4,
@@ -135,6 +139,15 @@ class LoyaltySalesDashboardTest extends TestCase
                 'customer_id' => 2,
                 'doc_type' => 'sale',
                 'date' => '2026-12-01',
+                'payment_status' => 'not_paid',
+            ],
+            [
+                'id' => 5,
+                'station_id' => 42,
+                'customer_id' => 2,
+                'doc_type' => 'sale',
+                'date' => '2026-12-02',
+                'payment_status' => 'reverted',
             ],
         ]);
         DB::table('lube_lines')->insert([
@@ -142,6 +155,7 @@ class LoyaltySalesDashboardTest extends TestCase
             ['document_id' => 2, 'product_id' => 3, 'line_amount' => 50, 'tax_amount' => 0],
             ['document_id' => 3, 'product_id' => 2, 'line_amount' => 700, 'tax_amount' => 0],
             ['document_id' => 4, 'product_id' => 3, 'line_amount' => 900, 'tax_amount' => 0],
+            ['document_id' => 5, 'product_id' => 3, 'line_amount' => 1000, 'tax_amount' => 0],
         ]);
         DB::table('loyalty_coupon_usage_logs')->insert([
             'document_id' => 1,

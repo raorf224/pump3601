@@ -1181,6 +1181,12 @@ class LoyaltyController extends Controller
                 ], 404);
             }
 
+            if ($document->payment_status === 'reverted') {
+                return response()->json([
+                    'message' => 'A reverted lube sale cannot have its payment status changed.',
+                ], 409);
+            }
+
             $totalAmount = round((float) DB::table('lube_lines')
                 ->where('document_id', (int) $id)
                 ->selectRaw('COALESCE(SUM(line_amount + tax_amount), 0) as total_amount')
@@ -1263,6 +1269,183 @@ class LoyaltyController extends Controller
                 'payment_status' => $validated['payment_status'],
                 'total_amount' => $totalAmount,
                 'bank_balance_updated' => $paymentMethod === 'bank' ? 'yes' : 'no',
+            ]);
+        });
+    }
+
+    public function revertLoyaltyLubeSale(Request $request, string $id): JsonResponse
+    {
+        $validated = $request->validate([
+            'reason' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        return DB::transaction(function () use ($validated, $id) {
+            $documentId = (int) $id;
+            $document = DB::table('lube_documents')
+                ->where('id', $documentId)
+                ->lockForUpdate()
+                ->first();
+
+            if (!$document || $document->doc_type !== 'sale') {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Lube sale not found.',
+                ], 404);
+            }
+
+            if ($document->payment_status === 'reverted') {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'This lube sale has already been reverted.',
+                ], 409);
+            }
+
+            if (
+                $document->payment_status === 'paid'
+                || DB::table('ammount_paid')
+                    ->where('lube_id', $documentId)
+                    ->exists()
+            ) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'A paid lube sale cannot be reverted through this endpoint.',
+                ], 409);
+            }
+
+            $usageLog = DB::table('loyalty_coupon_usage_logs')
+                ->where('document_id', $documentId)
+                ->lockForUpdate()
+                ->first();
+
+            if (!$usageLog) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Loyalty coupon sale not found.',
+                ], 404);
+            }
+
+            $couponAssignment = DB::table('loyalty_customer_coupons')
+                ->where('customer_id', $usageLog->customer_id)
+                ->where('coupon_id', $usageLog->coupon_id)
+                ->lockForUpdate()
+                ->first();
+            $latestUsageLog = DB::table('loyalty_coupon_usage_logs')
+                ->where('customer_id', $usageLog->customer_id)
+                ->where('coupon_id', $usageLog->coupon_id)
+                ->orderByDesc('id')
+                ->first(['id', 'document_id']);
+
+            if (
+                !$couponAssignment
+                || (string) $couponAssignment->is_used !== '1'
+                || !$latestUsageLog
+                || (int) $latestUsageLog->id !== (int) $usageLog->id
+            ) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'The coupon is not currently assigned to this sale and cannot be restored.',
+                ], 409);
+            }
+
+            $lines = DB::table('lube_lines')
+                ->where('document_id', $documentId)
+                ->get();
+            if ($lines->isEmpty()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Lube sale has no line items to restore.',
+                ], 409);
+            }
+
+            $quantitiesByProduct = $lines->groupBy('product_id')->map(function ($productLines) {
+                return round((float) $productLines->sum('qty'), 2);
+            });
+            $inventories = DB::table('lube_inventory')
+                ->where('station_id', $document->station_id)
+                ->whereIn('product_id', $quantitiesByProduct->keys())
+                ->lockForUpdate()
+                ->get()
+                ->keyBy('product_id');
+
+            $missingInventoryProducts = $quantitiesByProduct->keys()
+                ->diff($inventories->keys())
+                ->values();
+            if ($missingInventoryProducts->isNotEmpty()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Inventory is missing for one or more sale products; nothing was reverted.',
+                    'product_ids' => $missingInventoryProducts,
+                ], 409);
+            }
+
+            $inventoryChanges = [];
+            foreach ($quantitiesByProduct as $productId => $quantityToRestore) {
+                $inventory = $inventories[$productId];
+                $oldQuantity = (float) $inventory->quantity;
+                $newQuantity = round($oldQuantity + $quantityToRestore, 2);
+                $oldTotalSold = (float) $inventory->total_sold;
+                $newTotalSold = max(0, round($oldTotalSold - $quantityToRestore, 2));
+
+                DB::table('lube_inventory')
+                    ->where('id', $inventory->id)
+                    ->update([
+                        'quantity' => $newQuantity,
+                        'total_sold' => $newTotalSold,
+                        'last_updated' => now()->toDateString(),
+                        'updated_at' => now(),
+                    ]);
+
+                $inventoryChanges[] = [
+                    'inventory_id' => (int) $inventory->id,
+                    'product_id' => (int) $productId,
+                    'quantity_restored' => $quantityToRestore,
+                    'old_quantity' => $oldQuantity,
+                    'new_quantity' => $newQuantity,
+                    'old_total_sold' => $oldTotalSold,
+                    'new_total_sold' => $newTotalSold,
+                ];
+            }
+
+            $now = now();
+            DB::table('loyalty_customer_coupons')
+                ->where('id', $couponAssignment->id)
+                ->update([
+                    'is_used' => '0',
+                    'updated_at' => $now,
+                ]);
+            DB::table('lube_documents')
+                ->where('id', $documentId)
+                ->update([
+                    'payment_status' => 'reverted',
+                    'updated_at' => $now,
+                ]);
+
+            $revertLogId = DB::table('loyalty_coupon_revert_logs')->insertGetId([
+                'usage_log_id' => $usageLog->id,
+                'document_id' => $documentId,
+                'coupon_id' => $usageLog->coupon_id,
+                'customer_id' => $usageLog->customer_id,
+                'station_id' => $usageLog->station_id,
+                'previous_payment_status' => $document->payment_status,
+                'reason' => $validated['reason'] ?? null,
+                'inventory_changes' => json_encode($inventoryChanges, JSON_THROW_ON_ERROR),
+                'reverted_at' => $now,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Lube sale reverted. Coupon is available for reuse.',
+                'data' => [
+                    'document_id' => $documentId,
+                    'payment_status' => 'reverted',
+                    'coupon_id' => (int) $usageLog->coupon_id,
+                    'customer_id' => (int) $usageLog->customer_id,
+                    'coupon_is_used' => false,
+                    'revert_log_id' => $revertLogId,
+                    'inventory_changes' => $inventoryChanges,
+                ],
             ]);
         });
     }
@@ -2251,6 +2434,10 @@ class LoyaltyController extends Controller
             ->leftJoin('loyalty_coupon_usage_logs as usage_log', 'usage_log.id', '=', 'latest_usage_log.latest_log_id')
             ->where('document.station_id', $validated['station_id'])
             ->where('document.doc_type', 'sale')
+            ->where(function ($query) {
+                $query->whereNull('document.payment_status')
+                    ->orWhere('document.payment_status', '!=', 'reverted');
+            })
             ->when($validated['from'] ?? null, function ($query, $from) {
                 $query->whereDate('document.date', '>=', $from);
             })
@@ -2395,6 +2582,10 @@ class LoyaltyController extends Controller
             ->leftJoin('loyalty_coupon_usage_logs as usage_log', 'usage_log.id', '=', 'latest_usage_log.latest_log_id')
             ->where('document.station_id', $stationId)
             ->where('document.doc_type', 'sale')
+            ->where(function ($query) {
+                $query->whereNull('document.payment_status')
+                    ->orWhere('document.payment_status', '!=', 'reverted');
+            })
             ->when($from, function ($query, $from) {
                 $query->whereDate('document.date', '>=', $from);
             })

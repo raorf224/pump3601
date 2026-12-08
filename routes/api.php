@@ -134,6 +134,8 @@ Route::put('/loyalty/customers/{id}/password', [LoyaltyController::class, 'chang
 Route::post('/loyalty/lubes', [LoyaltyController::class, 'storeLubeSaleWithCoupon']);
 Route::put('/loyalty/lubes/{id}/payment-status', [LoyaltyController::class, 'payLoyaltyLubeSale'])
     ->whereNumber('id');
+Route::post('/loyalty/lubes/{id}/revert', [LoyaltyController::class, 'revertLoyaltyLubeSale'])
+    ->whereNumber('id');
 
 Route::middleware('auth')->group(function () {
     Route::get('/main-dashboard', [MainDashboardController::class, 'index']);

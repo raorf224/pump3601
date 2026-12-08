@@ -68,6 +68,10 @@ class LoyaltyLubeSaleTest extends TestCase
             $table->increments('id');
             $table->unsignedInteger('station_id');
             $table->unsignedInteger('product_id');
+            $table->decimal('quantity', 12, 2)->default(0);
+            $table->decimal('total_sold', 12, 2)->default(0);
+            $table->date('last_updated')->nullable();
+            $table->timestamps();
         });
         Schema::create('loyalty_coupon_usage_logs', function (Blueprint $table) {
             $table->increments('id');
@@ -79,6 +83,19 @@ class LoyaltyLubeSaleTest extends TestCase
             $table->decimal('discount_amount', 14, 2)->nullable();
             $table->decimal('paid_amount', 14, 2)->nullable();
             $table->timestamp('used_at');
+            $table->timestamps();
+        });
+        Schema::create('loyalty_coupon_revert_logs', function (Blueprint $table) {
+            $table->increments('id');
+            $table->unsignedInteger('usage_log_id');
+            $table->unsignedInteger('document_id')->unique();
+            $table->unsignedInteger('coupon_id');
+            $table->unsignedInteger('customer_id');
+            $table->unsignedInteger('station_id');
+            $table->string('previous_payment_status')->nullable();
+            $table->string('reason', 500)->nullable();
+            $table->text('inventory_changes');
+            $table->dateTime('reverted_at');
             $table->timestamps();
         });
         Schema::create('ammount_paid', function (Blueprint $table) {
@@ -98,6 +115,7 @@ class LoyaltyLubeSaleTest extends TestCase
     protected function tearDown(): void
     {
         Schema::dropIfExists('loyalty_coupon_usage_logs');
+        Schema::dropIfExists('loyalty_coupon_revert_logs');
         Schema::dropIfExists('ammount_paid');
         Schema::dropIfExists('lube_inventory');
         Schema::dropIfExists('lube_lines');
@@ -277,5 +295,159 @@ class LoyaltyLubeSaleTest extends TestCase
             'method' => 'cash',
             'ammount' => 45000,
         ]);
+    }
+
+    public function test_reverting_unpaid_coupon_sale_restores_coupon_and_inventory_and_logs_reversal(): void
+    {
+        DB::table('stations')->insert(['id' => 42]);
+        DB::table('shifts')->insert(['id' => 476]);
+        DB::table('loyalty_customer_coupons')->insert([
+            'customer_id' => 15,
+            'coupon_id' => 3,
+            'is_used' => '1',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        DB::table('lube_documents')->insert([
+            'id' => 1,
+            'station_id' => 42,
+            'shift_id' => 476,
+            'doc_type' => 'sale',
+            'customer_id' => 6,
+            'date' => now()->toDateString(),
+            'payment_status' => 'not_paid',
+            'created_by' => 105,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        DB::table('lube_lines')->insert([
+            'document_id' => 1,
+            'product_id' => 11,
+            'qty' => 2,
+            'unit_price' => 3000,
+            'tax_percent' => 0,
+            'line_amount' => 6000,
+            'tax_amount' => 0,
+            'created_at' => now(),
+        ]);
+        DB::table('lube_inventory')->insert([
+            'id' => 10,
+            'station_id' => 42,
+            'product_id' => 11,
+            'quantity' => 8,
+            'total_sold' => 2,
+            'last_updated' => now()->toDateString(),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        DB::table('loyalty_coupon_usage_logs')->insert([
+            'coupon_id' => 3,
+            'station_id' => 42,
+            'customer_id' => 15,
+            'document_id' => 1,
+            'original_amount' => 6000,
+            'discount_amount' => 600,
+            'paid_amount' => 5400,
+            'used_at' => now(),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $this->postJson('/api/loyalty/lubes/1/revert', ['reason' => 'Order cancelled'])
+            ->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('data.payment_status', 'reverted')
+            ->assertJsonPath('data.coupon_is_used', false)
+            ->assertJsonPath('data.inventory_changes.0.quantity_restored', 2);
+
+        $this->assertDatabaseHas('lube_documents', [
+            'id' => 1,
+            'payment_status' => 'reverted',
+        ]);
+        $this->assertDatabaseHas('loyalty_customer_coupons', [
+            'customer_id' => 15,
+            'coupon_id' => 3,
+            'is_used' => '0',
+        ]);
+        $this->assertDatabaseHas('lube_inventory', [
+            'id' => 10,
+            'quantity' => 10,
+            'total_sold' => 0,
+        ]);
+        $this->assertDatabaseHas('loyalty_coupon_usage_logs', [
+            'document_id' => 1,
+            'customer_id' => 15,
+        ]);
+        $this->assertDatabaseHas('loyalty_coupon_revert_logs', [
+            'document_id' => 1,
+            'reason' => 'Order cancelled',
+        ]);
+
+        $this->postJson('/api/loyalty/lubes/1/revert')
+            ->assertStatus(409);
+        $this->putJson('/api/loyalty/lubes/1/payment-status', [
+            'payment_status' => 'paid',
+            'shift_id' => 476,
+        ])->assertStatus(409);
+        $this->putJson('/api/lubes/mark-paid/1')->assertStatus(409);
+        $this->postJson('/api/lubes/1/partial-payment', [
+            'shift_id' => 476,
+            'payment_amount' => 1,
+            'payment_method' => 'cash',
+            'payment_date' => now()->toDateString(),
+            'type' => 'debit',
+        ])->assertStatus(409);
+        $this->assertDatabaseHas('lube_inventory', [
+            'id' => 10,
+            'quantity' => 10,
+            'total_sold' => 0,
+        ]);
+        $this->assertSame(1, DB::table('loyalty_coupon_revert_logs')->count());
+    }
+
+    public function test_paid_coupon_sale_cannot_be_reverted(): void
+    {
+        DB::table('stations')->insert(['id' => 42]);
+        DB::table('loyalty_customer_coupons')->insert([
+            'customer_id' => 15,
+            'coupon_id' => 3,
+            'is_used' => '1',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        DB::table('lube_documents')->insert([
+            'id' => 1,
+            'station_id' => 42,
+            'shift_id' => 476,
+            'doc_type' => 'sale',
+            'date' => now()->toDateString(),
+            'payment_status' => 'paid',
+            'created_by' => 105,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        DB::table('loyalty_coupon_usage_logs')->insert([
+            'coupon_id' => 3,
+            'station_id' => 42,
+            'customer_id' => 15,
+            'document_id' => 1,
+            'used_at' => now(),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $this->postJson('/api/loyalty/lubes/1/revert')
+            ->assertStatus(409);
+
+        $this->assertDatabaseHas('lube_documents', [
+            'id' => 1,
+            'payment_status' => 'paid',
+        ]);
+        $this->assertDatabaseHas('loyalty_customer_coupons', [
+            'customer_id' => 15,
+            'coupon_id' => 3,
+            'is_used' => '1',
+        ]);
+        $this->assertDatabaseCount('loyalty_coupon_revert_logs', 0);
     }
 }
