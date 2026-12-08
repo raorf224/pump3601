@@ -2328,6 +2328,16 @@ class LoyaltyController extends Controller
             ->concat($lubeRecords)
             ->sortByDesc('sale_date')
             ->values();
+        $totalUniqueCustomers = $fuelRecords->pluck('customer_id')
+            ->merge($lubeRecords->pluck('customer_id'))
+            ->filter(function ($customerId) {
+                return $customerId !== null && $customerId !== '';
+            })
+            ->map(function ($customerId) {
+                return (int) $customerId;
+            })
+            ->unique()
+            ->count();
 
         $trendDates = $fuelDaily->keys()
             ->merge($lubeDaily->keys())
@@ -2368,6 +2378,7 @@ class LoyaltyController extends Controller
                 'fuel_sales_count' => $fuelSalesCount,
                 'lube_sales_count' => $lubeSalesCount,
                 'total_sales_count' => $fuelSalesCount + $lubeSalesCount,
+                'total_unique_customers' => $totalUniqueCustomers,
                 'fuel_after_discount_total' => $fuelAfterDiscountTotal,
                 'lube_after_discount_total' => $lubeAfterDiscountTotal,
                 'total_after_discount' => round(

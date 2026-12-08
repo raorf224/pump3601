@@ -156,6 +156,7 @@ class LoyaltySalesDashboardTest extends TestCase
             ->assertJsonPath('summary.fuel_sales_count', 1)
             ->assertJsonPath('summary.lube_sales_count', 2)
             ->assertJsonPath('summary.total_sales_count', 3)
+            ->assertJsonPath('summary.total_unique_customers', 2)
             ->assertJsonPath('summary.fuel_after_discount_total', 190)
             ->assertJsonPath('summary.lube_after_discount_total', 130)
             ->assertJsonPath('summary.total_after_discount', 320)
