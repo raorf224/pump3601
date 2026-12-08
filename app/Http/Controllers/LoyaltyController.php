@@ -2159,6 +2159,127 @@ class LoyaltyController extends Controller
         ]);
     }
 
+    public function dealerSalesDashboard(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'station_id' => ['required', 'integer', 'exists:stations,id'],
+            'from' => ['sometimes', 'nullable', 'date_format:Y-m-d'],
+            'to' => ['sometimes', 'nullable', 'date_format:Y-m-d'],
+        ]);
+
+        if (
+            !empty($validated['from'])
+            && !empty($validated['to'])
+            && $validated['to'] < $validated['from']
+        ) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'to' => ['The to date must be on or after the from date.'],
+            ]);
+        }
+
+        $fuelDaily = DB::table('fuel_used as usage')
+            ->where('usage.station_id', $validated['station_id'])
+            ->when($validated['from'] ?? null, function ($query, $from) {
+                $query->whereDate('usage.created_at', '>=', $from);
+            })
+            ->when($validated['to'] ?? null, function ($query, $to) {
+                $query->whereDate('usage.created_at', '<=', $to);
+            })
+            ->selectRaw('DATE(usage.created_at) as sale_date')
+            ->selectRaw('COUNT(*) as sales_count')
+            ->selectRaw(
+                'COALESCE(SUM(CASE WHEN usage.after_discount IS NOT NULL ' .
+                'THEN CAST(usage.after_discount AS DECIMAL(12, 2)) * usage.liters_consumed ' .
+                'ELSE 0 END), 0) as after_discount_total'
+            )
+            ->groupByRaw('DATE(usage.created_at)')
+            ->get()
+            ->keyBy('sale_date');
+
+        $lineTotals = DB::table('lube_lines')
+            ->selectRaw('document_id, COALESCE(SUM(line_amount + tax_amount), 0) as lines_total')
+            ->groupBy('document_id');
+        $latestUsageLogs = DB::table('loyalty_coupon_usage_logs')
+            ->selectRaw('document_id, MAX(id) as latest_log_id')
+            ->whereNotNull('document_id')
+            ->groupBy('document_id');
+
+        $lubeDaily = DB::table('lube_documents as document')
+            ->leftJoinSub($lineTotals, 'line_totals', function ($join) {
+                $join->on('line_totals.document_id', '=', 'document.id');
+            })
+            ->leftJoinSub($latestUsageLogs, 'latest_usage_log', function ($join) {
+                $join->on('latest_usage_log.document_id', '=', 'document.id');
+            })
+            ->leftJoin('loyalty_coupon_usage_logs as usage_log', 'usage_log.id', '=', 'latest_usage_log.latest_log_id')
+            ->where('document.station_id', $validated['station_id'])
+            ->where('document.doc_type', 'sale')
+            ->when($validated['from'] ?? null, function ($query, $from) {
+                $query->whereDate('document.date', '>=', $from);
+            })
+            ->when($validated['to'] ?? null, function ($query, $to) {
+                $query->whereDate('document.date', '<=', $to);
+            })
+            ->selectRaw('DATE(document.date) as sale_date')
+            ->selectRaw('COUNT(*) as sales_count')
+            ->selectRaw(
+                'COALESCE(SUM(COALESCE(usage_log.paid_amount, line_totals.lines_total, 0)), 0) ' .
+                'as after_discount_total'
+            )
+            ->groupByRaw('DATE(document.date)')
+            ->get()
+            ->keyBy('sale_date');
+
+        $trendDates = $fuelDaily->keys()
+            ->merge($lubeDaily->keys())
+            ->unique()
+            ->sort()
+            ->values();
+
+        $salesTrend = $trendDates->map(function ($date) use ($fuelDaily, $lubeDaily) {
+            $fuelCount = (int) ($fuelDaily[$date]->sales_count ?? 0);
+            $lubeCount = (int) ($lubeDaily[$date]->sales_count ?? 0);
+            $fuelTotal = round((float) ($fuelDaily[$date]->after_discount_total ?? 0), 2);
+            $lubeTotal = round((float) ($lubeDaily[$date]->after_discount_total ?? 0), 2);
+
+            return [
+                'date' => $date,
+                'fuel_sales_count' => $fuelCount,
+                'lube_sales_count' => $lubeCount,
+                'total_sales_count' => $fuelCount + $lubeCount,
+                'fuel_after_discount_total' => $fuelTotal,
+                'lube_after_discount_total' => $lubeTotal,
+                'total_after_discount' => round($fuelTotal + $lubeTotal, 2),
+            ];
+        });
+
+        $fuelSalesCount = (int) $fuelDaily->sum('sales_count');
+        $lubeSalesCount = (int) $lubeDaily->sum('sales_count');
+        $fuelAfterDiscountTotal = round((float) $fuelDaily->sum('after_discount_total'), 2);
+        $lubeAfterDiscountTotal = round((float) $lubeDaily->sum('after_discount_total'), 2);
+
+        return response()->json([
+            'success' => true,
+            'station_id' => (int) $validated['station_id'],
+            'filters' => [
+                'from' => $validated['from'] ?? null,
+                'to' => $validated['to'] ?? null,
+            ],
+            'summary' => [
+                'fuel_sales_count' => $fuelSalesCount,
+                'lube_sales_count' => $lubeSalesCount,
+                'total_sales_count' => $fuelSalesCount + $lubeSalesCount,
+                'fuel_after_discount_total' => $fuelAfterDiscountTotal,
+                'lube_after_discount_total' => $lubeAfterDiscountTotal,
+                'total_after_discount' => round(
+                    $fuelAfterDiscountTotal + $lubeAfterDiscountTotal,
+                    2
+                ),
+            ],
+            'sales_trend' => $salesTrend,
+        ]);
+    }
+
     public function loginCustomer(Request $request): JsonResponse
     {
         $validated = $request->validate([
