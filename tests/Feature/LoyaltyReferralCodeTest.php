@@ -439,6 +439,47 @@ class LoyaltyReferralCodeTest extends TestCase
         $this->assertDatabaseCount('fuel_discount_assignments', 1);
     }
 
+    public function test_device_less_customer_can_login_with_empty_id_or_bind_a_device_on_login(): void
+    {
+        $customerId = DB::table('loyalty_customers')->insertGetId([
+            'player_id' => 'google-play-test',
+            'name' => 'Google Play',
+            'phone' => '',
+            'email' => 'test@gmail.com',
+            'is_verified' => true,
+            'company' => 'Google Play',
+            'profile' => null,
+            'password' => Hash::make('11223344'),
+            'device_id' => '',
+            'type' => 'new',
+            'referral_number' => null,
+            'status' => 'active',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $this->postJson('/api/loyalty/customers/login', [
+            'identifier' => 'test@gmail.com',
+            'password' => '11223344',
+            'device_id' => '',
+        ])
+            ->assertOk()
+            ->assertJsonPath('success', true);
+
+        $this->postJson('/api/loyalty/customers/login', [
+            'identifier' => 'test@gmail.com',
+            'password' => '11223344',
+            'device_id' => 'google-play-test-device',
+        ])
+            ->assertOk()
+            ->assertJsonPath('success', true);
+
+        $this->assertDatabaseHas('loyalty_customers', [
+            'id' => $customerId,
+            'device_id' => 'google-play-test-device',
+        ]);
+    }
+
     public function test_customer_can_reset_password_with_email_phone_and_otp(): void
     {
         $email = 'password-reset@example.test';

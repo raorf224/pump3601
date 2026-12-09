@@ -2656,7 +2656,7 @@ class LoyaltyController extends Controller
         $validated = $request->validate([
             'identifier' => ['required', 'string', 'max:191'],
             'password' => ['required', 'string'],
-            'device_id' => ['required', 'string', 'max:191'],
+            'device_id' => ['nullable', 'string', 'max:191'],
             'device_name' => ['nullable', 'string', 'max:100'],
         ]);
 
@@ -2667,15 +2667,46 @@ class LoyaltyController extends Controller
             })
             ->first();
 
+        $requestedDeviceId = trim((string) ($validated['device_id'] ?? ''));
+        $storedDeviceId = trim((string) ($customer->device_id ?? ''));
+
         if (
             !$customer
             || !Hash::check($validated['password'], $customer->password)
-            || !hash_equals((string) $customer->device_id, $validated['device_id'])
         ) {
             return response()->json([
                 'success' => false,
                 'message' => 'Invalid phone/email, password, or device ID.',
             ], 401);
+        }
+
+        if ($storedDeviceId !== '' && !hash_equals($storedDeviceId, $requestedDeviceId)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Invalid phone/email, password, or device ID.',
+            ], 401);
+        }
+
+        if ($storedDeviceId === '' && $requestedDeviceId !== '') {
+            $deviceIdIsUsed = DB::table('loyalty_customers')
+                ->where('device_id', $requestedDeviceId)
+                ->where('id', '!=', $customer->id)
+                ->exists();
+
+            if ($deviceIdIsUsed) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Invalid phone/email, password, or device ID.',
+                ], 401);
+            }
+
+            DB::table('loyalty_customers')
+                ->where('id', $customer->id)
+                ->update([
+                    'device_id' => $requestedDeviceId,
+                    'updated_at' => now(),
+                ]);
+            $customer->device_id = $requestedDeviceId;
         }
 
         if ($customer->status !== 'active') {
