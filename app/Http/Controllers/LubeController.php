@@ -904,6 +904,7 @@ class LubeController extends Controller
                     's.name as station_name',
                     'p.name as product_name',
                     'p.category',
+                    'p.image as product_image',
                     'i.quantity as current_stock',
                     'i.avg_buying_price',
                     'i.total_purchased',
