@@ -54,6 +54,7 @@ class LoyaltySalesDashboardTest extends TestCase
         Schema::create('loyalty_coupon_usage_logs', function (Blueprint $table) {
             $table->increments('id');
             $table->unsignedInteger('document_id')->nullable();
+            $table->decimal('original_amount', 14, 2)->nullable();
             $table->decimal('paid_amount', 14, 2)->nullable();
         });
     }
@@ -159,6 +160,7 @@ class LoyaltySalesDashboardTest extends TestCase
         ]);
         DB::table('loyalty_coupon_usage_logs')->insert([
             'document_id' => 1,
+            'original_amount' => 100,
             'paid_amount' => 80,
         ]);
 
@@ -197,6 +199,13 @@ class LoyaltySalesDashboardTest extends TestCase
         $this->assertSame('Lube Customer', $couponLubeRecord['customer_name']);
         $this->assertSame('Lube Oil', $couponLubeRecord['product_name']);
         $this->assertEquals(80, $couponLubeRecord['after_discount_total']);
+        $this->assertEquals(100, $couponLubeRecord['original_total']);
+        $this->assertEquals(20, $couponLubeRecord['discount_amount']);
+        $regularLubeRecord = $records->first(function ($record) {
+            return $record['type'] === 'lube' && $record['transaction_id'] === 2;
+        });
+        $this->assertEquals(50, $regularLubeRecord['original_total']);
+        $this->assertEquals(0, $regularLubeRecord['discount_amount']);
 
         $this->getJson('/api/loyalty/sales-trend?station_id=42&from=2026-12-01&to=2026-12-02')
             ->assertOk()

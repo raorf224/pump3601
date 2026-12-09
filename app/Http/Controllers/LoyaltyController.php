@@ -2461,6 +2461,7 @@ class LoyaltyController extends Controller
                     ->limit(1);
             }, 'product_name')
             ->selectRaw('COALESCE(usage_log.paid_amount, line_totals.lines_total, 0) as after_discount_total')
+            ->selectRaw('COALESCE(usage_log.original_amount, line_totals.lines_total, 0) as original_total')
             ->orderByDesc('document.date')
             ->orderByDesc('document.id')
             ->get()
@@ -2468,6 +2469,11 @@ class LoyaltyController extends Controller
                 $record->type = 'lube';
                 $record->quantity = null;
                 $record->after_discount_total = round((float) $record->after_discount_total, 2);
+                $record->original_total = round((float) $record->original_total, 2);
+                $record->discount_amount = round(
+                    $record->original_total - $record->after_discount_total,
+                    2
+                );
 
                 return $record;
             });
