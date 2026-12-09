@@ -60,10 +60,29 @@ class LoyaltyCouponUsageHistoryTest extends TestCase
             $table->timestamp('used_at');
             $table->timestamps();
         });
+        Schema::create('loyalty_coupon_revert_logs', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedInteger('usage_log_id');
+            $table->unsignedInteger('document_id');
+            $table->unsignedInteger('coupon_id');
+            $table->unsignedInteger('customer_id');
+            $table->unsignedInteger('station_id');
+            $table->string('previous_payment_status')->nullable();
+            $table->string('reason', 500)->nullable();
+            $table->json('inventory_changes');
+            $table->timestamp('reverted_at');
+            $table->timestamps();
+        });
+        Schema::create('lube_documents', function (Blueprint $table) {
+            $table->increments('id');
+            $table->string('payment_status')->nullable();
+        });
     }
 
     protected function tearDown(): void
     {
+        Schema::dropIfExists('loyalty_coupon_revert_logs');
+        Schema::dropIfExists('lube_documents');
         Schema::dropIfExists('loyalty_coupon_usage_logs');
         Schema::dropIfExists('stations');
         Schema::dropIfExists('coupons');
@@ -153,6 +172,25 @@ class LoyaltyCouponUsageHistoryTest extends TestCase
                 'updated_at' => now(),
             ],
         ]);
+        DB::table('lube_documents')->insert([
+            ['id' => 101, 'payment_status' => 'reverted'],
+        ]);
+        $revertedUsageId = DB::table('loyalty_coupon_usage_logs')
+            ->where('document_id', 101)
+            ->value('id');
+        DB::table('loyalty_coupon_revert_logs')->insert([
+            'usage_log_id' => $revertedUsageId,
+            'document_id' => 101,
+            'coupon_id' => $couponId,
+            'customer_id' => $customerId,
+            'station_id' => $stationId,
+            'previous_payment_status' => 'not_paid',
+            'reason' => 'Order cancelled',
+            'inventory_changes' => json_encode([]),
+            'reverted_at' => '2026-12-01 09:00:00',
+            'created_at' => '2026-12-01 09:00:00',
+            'updated_at' => '2026-12-01 09:00:00',
+        ]);
 
         $this->withToken($this->plainTextToken)
             ->getJson("/api/loyalty/customers/{$customerId}/coupon-usage-history")
@@ -176,7 +214,12 @@ class LoyaltyCouponUsageHistoryTest extends TestCase
             ->assertJsonPath('data.0.created_at', '2026-12-01 08:00:00')
             ->assertJsonPath('data.0.original_amount', 1000)
             ->assertJsonPath('data.0.discount_amount', 100)
-            ->assertJsonPath('data.0.paid_amount', 900);
+            ->assertJsonPath('data.0.paid_amount', 900)
+            ->assertJsonPath('data.0.is_used', 0)
+            ->assertJsonPath('data.0.is_reverted', 1)
+            ->assertJsonPath('data.0.status', 'reverted')
+            ->assertJsonPath('data.0.payment_status', 'reverted')
+            ->assertJsonPath('data.0.revert_reason', 'Order cancelled');
 
         $this->withToken($this->plainTextToken)
             ->getJson("/api/loyalty/customers/{$customerId}/coupon-usage-history?from=2026-12-02&to=2026-12-01")

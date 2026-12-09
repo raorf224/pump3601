@@ -3007,6 +3007,8 @@ class LoyaltyController extends Controller
             ->join('coupons', 'coupons.id', '=', 'usage.coupon_id')
             ->join('stations', 'stations.id', '=', 'usage.station_id')
             ->join('loyalty_customers as customer', 'customer.id', '=', 'usage.customer_id')
+            ->leftJoin('loyalty_coupon_revert_logs as revert', 'revert.usage_log_id', '=', 'usage.id')
+            ->leftJoin('lube_documents as document', 'document.id', '=', 'usage.document_id')
             ->where('usage.customer_id', $id)
             ->when($validated['from'] ?? null, function ($query, $from) {
                 $query->whereDate('usage.created_at', '>=', $from);
@@ -3031,8 +3033,14 @@ class LoyaltyController extends Controller
                 'usage.paid_amount',
                 'usage.used_at',
                 'usage.created_at',
+                'usage.document_id',
+                'document.payment_status',
+                'revert.reverted_at',
+                'revert.reason as revert_reason',
             ])
-            ->selectRaw('1 as is_used')
+            ->selectRaw('CASE WHEN revert.id IS NULL THEN 1 ELSE 0 END as is_used')
+            ->selectRaw("CASE WHEN revert.id IS NULL THEN 'used' ELSE 'reverted' END as status")
+            ->selectRaw('CASE WHEN revert.id IS NULL THEN 0 ELSE 1 END as is_reverted')
             ->orderByDesc('usage.created_at')
             ->orderByDesc('usage.id');
         $history = $historyQuery->get();
