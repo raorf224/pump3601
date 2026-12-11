@@ -206,7 +206,7 @@
                                         <tr>
                                             <th>#</th>
                                             <th>Amount Given To</th>
-                                            <th>Vehicle Number/CNIC</th>
+                                            <th>Shift Start / End</th>
                                             <th>Coustomer</th>
                                             <th>Amount</th>
                                             <th>Status</th>
@@ -278,6 +278,16 @@
 
                             <div id="bulk_driver_cash_note" class="alert alert-success mt-3 mb-0" style="display:none;">
                                 <i class="fas fa-info-circle"></i> Cash receive selected. Shift is not required for bulk receive.
+                            </div>
+                            <div class="mt-3">
+                                <label for="bulk_driver_amount_received" class="form-label fw-semibold required-label">
+                                    Amount Received Now
+                                </label>
+                                <input type="number" id="bulk_driver_amount_received" class="form-control"
+                                    min="0.01" step="0.01" placeholder="Enter amount received">
+                                <div class="small mt-2">
+                                    Pending after receipt: <strong id="bulk_driver_pending_amount">PKR 0.00</strong>
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -500,7 +510,7 @@
                 data: driverCreditFullData,
                 accountKey: 'account_id',
                 accountLabel: 'name',
-                dateKeys: ['created_at', 'start_time']
+                dateKeys: ['start_time', 'end_time']
             };
         }
 
@@ -538,17 +548,33 @@
                     return false;
                 }
                 if (from || to) {
-                    const rowDate = getRecordDate(row, config.dateKeys);
-                    if (!rowDate) return false;
-                    if (from && rowDate < from) return false;
-                    if (to && rowDate > to) return false;
+                    const isCarriedPending = tabKey === 'driver'
+                        && Number(row.has_payment_history) === 1
+                        && parseFloat(row.remaining_amount || 0) > 0;
+                    if (!isCarriedPending && tabKey === 'driver') {
+                        const shiftStart = parseFilterDate(row.start_time);
+                        const shiftEnd = parseFilterDate(row.end_time) || shiftStart;
+                        if (!shiftStart || !shiftEnd) return false;
+                        if (from && shiftStart < from) return false;
+                        if (to && shiftEnd > to) return false;
+                    } else if (!isCarriedPending) {
+                        const rowDate = getRecordDate(row, config.dateKeys);
+                        if (!rowDate) return false;
+                        if (from && rowDate < from) return false;
+                        if (to && rowDate > to) return false;
+                    }
                 }
                 return true;
             });
         }
 
         function updateReceivedGrandTotal(rows) {
-            const total = (rows || []).reduce((sum, row) => sum + (parseFloat(row.amount) || 0), 0);
+            const total = (rows || []).reduce((sum, row) => {
+                const amount = activeReceivedTab === 'driver'
+                    ? (row.is_paid == '1' ? row.amount : (row.remaining_amount ?? row.amount))
+                    : row.amount;
+                return sum + (parseFloat(amount) || 0);
+            }, 0);
             $('#receivedGrandTotal').text(`PKR ${total.toFixed(2)}`);
             $('#receivedGrandTotalCount').text(rows && rows.length ? `(${rows.length} record${rows.length === 1 ? '' : 's'})` : '');
         }
@@ -822,20 +848,29 @@
                     {
                         data: null,
                         render: (row) => {
-                            if (row.amount_given_to === 'Driver') {
-                                return row.cnic || 'N/A';
-                            } else {
-                                return row.vehicle_number || 'N/A';
-                            }
+                            const start = formatShiftDateTime(row.start_time);
+                            const end = formatShiftDateTime(row.end_time);
+                            return `<div class="small"><span class="text-muted">Start:</span> ${start}</div>
+                                <div class="small"><span class="text-muted">End:</span> ${end}</div>`;
                         }
                     },
                     { data: "name", defaultContent: "N/A" },
-                    { data: "amount", render: (d) => `<span class="fw-bold">PKR ${parseFloat(d || 0).toFixed(2)}</span>` },
+                    {
+                        data: null,
+                        render: (row) => {
+                            const amount = row.is_paid == '1'
+                                ? row.amount
+                                : (row.remaining_amount ?? row.amount);
+                            return `<span class="fw-bold">PKR ${parseFloat(amount || 0).toFixed(2)}</span>`;
+                        }
+                    },
                     {
                         data: "is_paid",
-                        render: (d) => d == '1'
+                        render: (d, type, row) => d == '1'
                             ? '<span class="badge-paid">Received</span>'
-                            : '<span class="badge-pending">Not Received</span>'
+                            : (parseFloat(row.received_amount_total || 0) > 0
+                                ? '<span class="badge-pending">Partially Received</span>'
+                                : '<span class="badge-pending">Not Received</span>')
                     },
                     {
                         data: null,
@@ -846,7 +881,7 @@
                             return `<button class="btn btn-sm btn-success driver-credit-receive-btn"
                                     data-id="${row.id}"
                                     data-station-id="${row.station_id}"
-                                    data-amount="${row.amount}"
+                                    data-amount="${row.remaining_amount ?? row.amount}"
                                     data-given-to="${row.amount_given_to}"
                                     data-identifier="${row.amount_given_to === 'Driver' ? (row.cnic || '') : (row.vehicle_number || '')}">
                                     Receive Payment
@@ -862,6 +897,13 @@
             if (activeReceivedTab === 'driver') {
                 updateReceivedGrandTotal(rows);
             }
+        }
+
+        function formatShiftDateTime(value) {
+            if (!value) return 'N/A';
+            const normalized = String(value).trim().replace('T', ' ');
+            const [date, time] = normalized.split(' ');
+            return time ? `${date} ${time.slice(0, 5)}` : date;
         }
 
         // Load Driver Credit Data
@@ -1096,11 +1138,22 @@
         }
 
         function getBulkReceivableRows(tabKey) {
-            const rows = getFilteredReceivedData(tabKey) || [];
             if (tabKey === 'driver') {
-                return rows.filter(r => !(r.is_paid == 1 || r.is_paid === '1'));
+                const selectedAccount = $('#filter_account').val();
+                return (driverCreditFullData || []).filter(row => {
+                    const hasOutstandingBalance = parseFloat(row.remaining_amount ?? row.amount ?? 0) > 0;
+                    const matchesCustomer = !selectedAccount
+                        || String(row.account_id ?? '') === String(selectedAccount);
+                    return hasOutstandingBalance && matchesCustomer;
+                });
             }
-            return rows.filter(r => !(r.is_paid == 1 || r.is_paid === '1'));
+            return (getFilteredReceivedData(tabKey) || [])
+                .filter(row => !(row.is_paid == 1 || row.is_paid === '1'));
+        }
+
+        function getBulkRowAmount(row, tabKey) {
+            const value = tabKey === 'driver' ? (row.remaining_amount ?? row.amount) : row.amount;
+            return parseFloat(value || 0) || 0;
         }
 
         function getBulkTabLabel(tabKey) {
@@ -1132,7 +1185,7 @@
                     } else {
                         details = `<div><strong>${row.account_name || '-'}</strong></div><div class="text-muted small">Station: ${row.station_name || '-'} | Shift: ${row.shift_no || '-'} | Type: ${getBulkTabLabel(activeReceivedTab)}</div>`;
                     }
-                    const amount = parseFloat(row.amount || 0);
+                    const amount = getBulkRowAmount(row, activeReceivedTab);
                     const status = '<span class="badge bg-danger">Pending</span>';
                     $tbody.append(`
                         <tr>
@@ -1163,10 +1216,19 @@
             const allChecks = $('#bulkReceiveRows .bulk-row-check');
             const checked = $('#bulkReceiveRows .bulk-row-check:checked');
             const selectedRows = getSelectedBulkRows();
-            const total = selectedRows.reduce((sum, r) => sum + (parseFloat(r.amount || 0) || 0), 0);
+            const total = selectedRows.reduce((sum, row) => sum + getBulkRowAmount(row, activeReceivedTab), 0);
 
             $('#bulkSelectedCount').text(`${checked.length} selected`);
             $('#bulkSelectedTotal').text(formatPKR(total));
+            if (activeReceivedTab === 'driver') {
+                const $amount = $('#bulk_driver_amount_received');
+                if (!$amount.val() && total > 0) {
+                    $amount.val(total.toFixed(2));
+                }
+                const received = parseFloat($amount.val() || 0) || 0;
+                $('#bulk_driver_pending_amount').text(formatPKR(Math.max(total - received, 0)));
+                $amount.toggleClass('is-invalid', received > total);
+            }
 
             if (allChecks.length > 0) {
                 $('#bulkSelectAll').prop('checked', checked.length === allChecks.length);
@@ -1218,7 +1280,12 @@
 
         function openBulkReceiveModal() {
             $('#bulkReceiveModal .modal-title').html(`<i class="fas fa-hand-holding-usd me-2"></i>Receive Amount (Bulk) - ${getBulkTabLabel(activeReceivedTab)}`);
+            $('#bulkReceiveInfo').text(activeReceivedTab === 'driver'
+                ? 'All outstanding credits for the selected customer are included, even when their shifts are outside the selected date range.'
+                : 'Select rows to receive. Shift selection is not required for bulk receive.');
             resetBulkDriverPaymentFields();
+            $('#bulk_driver_amount_received').val('').removeClass('is-invalid');
+            $('#bulk_driver_pending_amount').text(formatPKR(0));
             renderBulkReceiveRows();
             $('#bulkReceiveModal').modal('show');
         }
@@ -1258,42 +1325,38 @@
             return { success, failures };
         }
 
-        async function bulkReceiveDriverCredits(rows, paymentMethod, bankAccountId) {
-            let success = 0;
-            const failures = [];
-
-            for (const row of rows) {
-                try {
-                    const payload = {
-                        driver_credit_id: row.id,
-                        station_id: row.station_id,
-                        payment_method: paymentMethod,
-                        amount: parseFloat(row.amount || 0)
-                        // shift_id intentionally omitted (not compulsory for this receive flow)
-                    };
-                    if (paymentMethod === 'bank') {
-                        payload.bank_account_id = bankAccountId;
-                    }
-
-                    const res = await $.ajax({
-                        url: '/api/driver-credit/receive',
-                        method: 'POST',
-                        contentType: 'application/json',
-                        data: JSON.stringify(payload)
-                    });
-
-                    if (res && (res.message || res.success)) {
-                        success++;
-                    } else {
-                        failures.push(`ID ${row.id}: ${res?.message || 'Failed'}`);
-                    }
-                } catch (e) {
-                    const msg = e?.responseJSON?.message || e?.message || 'Failed';
-                    failures.push(`ID ${row.id}: ${msg}`);
-                }
+        async function bulkReceiveDriverCredits(rows, paymentMethod, bankAccountId, amount) {
+            const payload = {
+                driver_credit_ids: rows.map(row => row.id),
+                payment_method: paymentMethod,
+                amount: amount
+            };
+            if (paymentMethod === 'bank') {
+                payload.bank_account_id = bankAccountId;
             }
 
-            return { success, failures };
+            try {
+                const response = await $.ajax({
+                    url: '/api/driver-credit/bulk-receive',
+                    method: 'POST',
+                    contentType: 'application/json',
+                    data: JSON.stringify(payload)
+                });
+
+                return {
+                    success: response && response.success ? 1 : 0,
+                    failures: response && response.success ? [] : [response?.message || 'Failed'],
+                    pendingAmount: response?.pending_amount ?? 0,
+                    amountReceived: response?.amount_received ?? amount
+                };
+            } catch (error) {
+                return {
+                    success: 0,
+                    failures: [error?.responseJSON?.message || error?.message || 'Failed to receive driver credit payment'],
+                    pendingAmount: 0,
+                    amountReceived: amount
+                };
+            }
         }
 
         $(document).ready(function () {
@@ -1353,6 +1416,14 @@
                 }
             });
 
+            $('#bulk_driver_amount_received').on('input', function () {
+                const selectedRows = getSelectedBulkRows();
+                const total = selectedRows.reduce((sum, row) => sum + getBulkRowAmount(row, 'driver'), 0);
+                const received = parseFloat($(this).val() || 0) || 0;
+                $('#bulk_driver_pending_amount').text(formatPKR(Math.max(total - received, 0)));
+                $(this).toggleClass('is-invalid', received > total);
+            });
+
             $('#confirmBulkReceiveBtn').on('click', async function () {
                 const selectedRows = getSelectedBulkRows();
                 if (!selectedRows.length) {
@@ -1362,7 +1433,29 @@
 
                 let paymentMethod = null;
                 let bankAccountId = null;
+                let driverAmountToReceive = null;
                 if (activeReceivedTab === 'driver') {
+                    const selectedTotal = selectedRows.reduce(
+                        (sum, row) => sum + getBulkRowAmount(row, 'driver'),
+                        0
+                    );
+                    driverAmountToReceive = parseFloat($('#bulk_driver_amount_received').val());
+                    if (!Number.isFinite(driverAmountToReceive) || driverAmountToReceive <= 0) {
+                        Swal.fire('Error', 'Please enter the amount received', 'error');
+                        return;
+                    }
+                    if (driverAmountToReceive > selectedTotal) {
+                        Swal.fire('Error', 'Received amount cannot exceed the selected total', 'error');
+                        return;
+                    }
+                    const accountStationKeys = [...new Set(selectedRows.map(
+                        row => `${row.account_id || ''}:${row.station_id || ''}`
+                    ))];
+                    if (driverAmountToReceive < selectedTotal && accountStationKeys.length !== 1) {
+                        Swal.fire('Error', 'Partial bulk receive requires one customer/account and station', 'error');
+                        return;
+                    }
+
                     paymentMethod = $('#bulk_driver_payment_method').val();
                     if (!paymentMethod) {
                         Swal.fire('Error', 'Please select a payment method', 'error');
@@ -1388,7 +1481,12 @@
                 try {
                     let result;
                     if (activeReceivedTab === 'driver') {
-                        result = await bulkReceiveDriverCredits(selectedRows, paymentMethod, bankAccountId);
+                        result = await bulkReceiveDriverCredits(
+                            selectedRows,
+                            paymentMethod,
+                            bankAccountId,
+                            driverAmountToReceive
+                        );
                     } else {
                         result = await bulkReceiveFuelOrCredit(selectedRows);
                     }
@@ -1398,7 +1496,10 @@
                         : '';
 
                     if (result.success > 0 && result.failures.length === 0) {
-                        Swal.fire('Success', `${result.success} payment(s) received successfully.`, 'success');
+                        const successMessage = activeReceivedTab === 'driver'
+                            ? `Received ${formatPKR(result.amountReceived)}. Pending balance: ${formatPKR(result.pendingAmount)}.`
+                            : `${result.success} payment(s) received successfully.`;
+                        Swal.fire('Success', successMessage, 'success');
                     } else if (result.success > 0) {
                         Swal.fire('Partial Success', `${result.success} received, ${result.failures.length} failed.${failureHtml}`, 'warning');
                     } else {

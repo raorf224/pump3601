@@ -627,6 +627,7 @@ Route::get('/driver-credit/owner/{userId}', [DriverCreditController::class, 'get
 Route::get('/driver-credit/employee/{userId}', [DriverCreditController::class, 'getEmployeeData']);
 Route::get('/driver-credit/manager/{userId}', [DriverCreditController::class, 'getManagerData'])->middleware('auth');
 Route::post('/driver-credit/receive', [DriverCreditController::class, 'receivePayment']);
+Route::post('/driver-credit/bulk-receive', [DriverCreditController::class, 'receiveBulkPayment']);
 Route::get('/station/{stationId}/bank-accounts', [DriverCreditController::class, 'getBankAccounts']);
 Route::put('/test', function () {
     dd('PUT working');
