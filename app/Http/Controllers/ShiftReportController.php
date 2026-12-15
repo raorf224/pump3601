@@ -144,9 +144,28 @@ class ShiftReportController extends Controller
     {
         $calculations = [];
 
+        $recordedTankIds = TankDip::where('shift_id', $shiftId)
+            ->pluck('tank_id')
+            ->merge($nozzleReadings->pluck('nozzle.tank_id'))
+            ->merge($nozzleResets->pluck('nozzle.tank_id'))
+            ->merge(
+                DB::table('oil_recived_tanks')
+                    ->where('shift_id', $shiftId)
+                    ->pluck('tanks_id')
+            )
+            ->filter()
+            ->unique()
+            ->values();
+
         $stationTanks = Tank::with('product')
             ->where('station_id', $stationId)
-            ->where('status', 'active')
+            ->where(function ($query) use ($recordedTankIds) {
+                $query->where('status', 'active');
+
+                if ($recordedTankIds->isNotEmpty()) {
+                    $query->orWhereIn('id', $recordedTankIds);
+                }
+            })
             ->get();
 
         foreach ($stationTanks as $tank) {
