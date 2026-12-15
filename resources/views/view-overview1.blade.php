@@ -1151,6 +1151,8 @@
 
                                             <td><span class="badge bg-${getStatusBadgeClass(t.status)}">${t.status}</span></td>
                                             <td>
+                                            <button class="btn btn-sm btn-outline-primary" onclick="editTank(${t.id})">Edit</button>
+
                                                 <button class="btn btn-sm btn-outline-danger" onclick="deleteTank(${t.id})">Delete</button>
                                             </td>
                                         </tr>
