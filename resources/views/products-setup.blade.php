@@ -86,6 +86,8 @@
                             <option value="Motor Cycle Oil">Motor Cycle Oil</option>
                             <option value="Diesel Engine Oil">Diesel Engine Oil</option>
                             <option value="Diesel Engine Oil SAE 50">Diesel Engine Oil SAE 50</option>
+                            <option value="Gear Oil">Gear Oil</option>
+
                         </select>
                     </div>
 
