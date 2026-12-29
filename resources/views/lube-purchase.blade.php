@@ -27,9 +27,34 @@
             display: none !important;
         }
 
+        #lubesTable_wrapper .dataTables_paginate {
+            display: block !important;
+        }
+
+        #lubesTable_wrapper .dataTables_length {
+            display: block !important;
+        }
+
         .custom-pagination {
             margin-top: 15px;
             text-align: right;
+        }
+
+        #inventoryStationFilterContainer {
+            width: 100%;
+            max-width: 320px;
+        }
+
+        #inventoryStationFilterContainer .choices {
+            width: 100%;
+            margin-bottom: 0;
+        }
+
+        #inventoryStationFilterContainer .choices__inner,
+        #inventoryStationFilterContainer .choices__list--dropdown,
+        #inventoryStationFilterContainer .choices__list[aria-expanded],
+        #inventoryStationFilterContainer .choices__list--dropdown .choices__item--selectable.is-highlighted {
+            background-color: #ffffff;
         }
 
         .table-box {
@@ -193,7 +218,7 @@
                                     <div id="createDocumentCollapse" class="accordion-collapse collapse show"
                                         data-bs-parent="#accountAccordion">
                                         <div class="accordion-body">
-                                            <form id="documentForm" method="POST">
+                                            <form id="documentForm" method="POST" enctype="multipart/form-data">
                                                 @csrf
                                                 <div class="row g-3 align-items-end">
 
@@ -245,7 +270,7 @@
                                                                 <div class="form-check form-check-inline">
                                                                     <input class="form-check-input" type="radio"
                                                                         name="account_type" id="supplierRadio"
-                                                                        value="supplier" required >
+                                                                        value="supplier" required>
                                                                     <label class="form-check-label"
                                                                         for="supplierRadio">Supplier</label>
                                                                 </div>
@@ -262,7 +287,7 @@
 
                                                     <!-- Invoice Number -->
                                                     <div class="col-3">
-                                                        <label for="invoice_no" class="form-label">Invoice No *</label>
+                                                        <label for="invoice_no" class="form-label">Invoice No</label>
                                                         <input type="text" name="invoice_no" id="invoice_no"
                                                             class="form-control">
                                                     </div>
@@ -281,11 +306,21 @@
                                                         <select name="payment_status" id="payment_status"
                                                             class="form-select" required>
                                                             <option value="">Select Status...</option>
-                                                            <option value="not_paid" selected>Not Paid</option>
+                                                            <option value="paid" selected>Paid</option>
+                                                            <option value="not_paid" >Not Paid</option>
                                                             <option value="partial">Partial</option>
+
                                                         </select>
                                                     </div>
 
+                                                </div>
+
+                                                <div class="row g-3 mt-1">
+                                                    <div class="col-3 d-none" id="invoiceUploadField">
+                                                        <label for="uploads" class="form-label">Invoice Image</label>
+                                                        <input type="file" name="uploads" id="uploads"
+                                                            class="form-control" accept="image/jpeg,image/png,image/webp">
+                                                    </div>
                                                 </div>
 
                                                 <!-- Product Lines Section -->
@@ -391,6 +426,36 @@
                                 </div>
 
                                 <div class="card-body">
+                                    <div class="row g-3 mb-3">
+                                        <div class="col-md-3">
+                                            <label for="documentsStationFilter" class="form-label">Station</label>
+                                            <select id="documentsStationFilter" class="form-select">
+                                                <option value="">All Stations</option>
+                                            </select>
+                                        </div>
+                                        <div class="col-md-2">
+                                            <label for="documentsTypeFilter" class="form-label">Document Type</label>
+                                            <select id="documentsTypeFilter" class="form-select">
+                                                <option value="all" selected>All Types</option>
+                                                <option value="sale">Sale</option>
+                                                <option value="purchase">Purchase</option>
+                                            </select>
+                                        </div>
+                                        <div class="col-md-2">
+                                            <label for="documentsFromDate" class="form-label">From Date</label>
+                                            <input type="text" id="documentsFromDate" class="form-control"
+                                                placeholder="Select start date" autocomplete="off">
+                                        </div>
+                                        <div class="col-md-2">
+                                            <label for="documentsToDate" class="form-label">To Date</label>
+                                            <input type="text" id="documentsToDate" class="form-control"
+                                                placeholder="Select end date" autocomplete="off">
+                                        </div>
+                                        <div class="col-md-3 d-flex align-items-end">
+                                            <button type="button" class="btn btn-outline-secondary w-100"
+                                                id="clearDocumentsFilters">Clear Filters</button>
+                                        </div>
+                                    </div>
                                     <div class="table-box table-responsive">
                                         <table id="lubesTable" class="table text-nowrap align-middle">
                                             <thead>
@@ -417,7 +482,7 @@
                         <!-- Inventory Tab -->
                         <div class="tab-pane fade" id="inventory" role="tabpanel">
                             <div class="card shadow-sm">
-                                <div class="card-header bg-white d-flex justify-content-between align-items-center">
+                                <div class="card-header bg-white d-flex justify-content-between align-items-center flex-wrap gap-2">
                                     <h5 class="mb-0">📊 Current Inventory Status</h5>
                                     <button type="button" class="btn btn-primary btn-sm" id="setupInventoryBtn">
                                         <i class="bi bi-plus-circle"></i> Initial Setup / Add Stock
@@ -425,6 +490,18 @@
                                 </div>
 
                                 <div class="card-body p-0">
+                                    <div class="px-3 py-3 border-bottom bg-white">
+                                        <div class="row g-2 align-items-end">
+                                            <div class="col-sm-8 col-md-5 col-lg-4">
+                                                <label for="inventoryStationFilter" class="form-label mb-1">Filter by Station</label>
+                                                <div id="inventoryStationFilterContainer">
+                                                    <select id="inventoryStationFilter" class="form-select">
+                                                        <option value="all" selected>All Stations</option>
+                                                    </select>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
                                     <div class="table-responsive">
                                         <table id="inventoryTable" class="table table-hover mb-0" style="width:100%;">
                                             <thead class="table-light">
@@ -438,11 +515,12 @@
                                                     <th>Total Purchased</th>
                                                     <th>Total Sold</th>
                                                     <th>Status</th>
+                                                    <th></th>
                                                 </tr>
                                             </thead>
                                             <tbody>
                                                 <tr>
-                                                    <td colspan="9" class="text-center text-muted py-4">
+                                                    <td colspan="10" class="text-center text-muted py-4">
                                                         Loading inventory data...
                                                     </td>
                                                 </tr>
@@ -673,7 +751,10 @@
         const AUTH_USER_ID = "{{ Auth::id() }}";
         const AUTH_ROLE = "{{ Auth::check() ? strtolower(Auth::user()->role) : '' }}";
         const API_BASE = "{{ url('api') }}";
-        let table, inventoryTable, lineCounter = 1;  // Add inventoryTable here
+        const ASSET_BASE_URL = "{{ asset('') }}";
+        let table, inventoryTable, lineCounter = 1;
+        let documentsFromDatePicker, documentsToDatePicker;
+        let lubricantsDocumentFilterRegistered = false;
         let isSubmitting = false; // Add this at the top of your script
 
 
@@ -682,19 +763,44 @@
             loadLubricantsProducts();
             initDatePickers();
             initEventListeners();
+            initDocumentsTypeFilter();
+            toggleInvoiceUploadField($("input[name='doc_type']:checked").val());
             initLubricantsTable();
             initInventoryTable();  // Add this line
         });
         $.ajaxSetup({
-    headers: {
-        'X-CSRF-TOKEN': $('meta[name="csrf-token"]').attr('content')
-    }
-});
+            headers: {
+                'X-CSRF-TOKEN': $('meta[name="csrf-token"]').attr('content')
+            }
+        });
 
 
         function initDatePickers() {
+            const currentDate = new Date();
+            const currentMonthStart = new Date(currentDate.getFullYear(), currentDate.getMonth(), 1);
+            const currentMonthEnd = new Date(currentDate.getFullYear(), currentDate.getMonth() + 1, 0);
+            const formatDate = date =>
+                `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+
+            document.querySelector('#documentsFromDate').value = formatDate(currentMonthStart);
+            document.querySelector('#documentsToDate').value = formatDate(currentMonthEnd);
+
             new AirDatepicker('#date', { autoClose: true, dateFormat: 'yyyy-MM-dd', locale: localeEn });
             new AirDatepicker('#paymentDate', { autoClose: true, dateFormat: 'yyyy-MM-dd', locale: localeEn, defaultDate: new Date() });
+            documentsFromDatePicker = new AirDatepicker('#documentsFromDate', {
+                autoClose: true,
+                dateFormat: 'yyyy-MM-dd',
+                locale: localeEn,
+                selectedDates: [currentMonthStart],
+                onSelect: applyLubricantsDocumentFilters
+            });
+            documentsToDatePicker = new AirDatepicker('#documentsToDate', {
+                autoClose: true,
+                dateFormat: 'yyyy-MM-dd',
+                locale: localeEn,
+                selectedDates: [currentMonthEnd],
+                onSelect: applyLubricantsDocumentFilters
+            });
         }
 
         function initEventListeners() {
@@ -702,17 +808,29 @@
                 const stationId = $(this).val();
                 if (stationId) {
                     loadShifts(stationId);
+                    loadLubricantsProducts(stationId);
                     loadUsersStationAware($("input[name='account_type']:checked").val());
-                } else clearShiftsDropdown();
+                } else {
+                    clearShiftsDropdown();
+                    loadLubricantsProducts('');
+                }
             });
 
             $("input[name='account_type']").on("change", function () {
                 loadUsersStationAware($(this).val());
             });
 
-            // Document type change - validate stock on sale
+            // Document type change updates the matching account type.
             $("input[name='doc_type']").on("change", function () {
-                if ($(this).val() === 'sale') {
+                const docType = $(this).val();
+                const accountType = docType === 'purchase' ? 'supplier' : 'customer';
+                $(`input[name='account_type'][value='${accountType}']`)
+                    .prop('checked', true)
+                    .trigger('change');
+                toggleInvoiceUploadField(docType);
+
+                if (docType === 'sale') {
+                    document.querySelectorAll('.product-line').forEach(fillSalePriceFromProduct);
                     validateSaleQuantities();
                 }
             });
@@ -729,6 +847,30 @@
                 $('#partialBankAccountField').toggle($(this).val() === 'bank');
             });
 
+            $('#documentsStationFilter').on('change', applyLubricantsDocumentFilters);
+            $('#documentsTypeFilter').on('change', applyLubricantsDocumentFilters);
+            $('#documentsFromDate, #documentsToDate').on('change', applyLubricantsDocumentFilters);
+            $('#inventoryStationFilter').on('change', function () {
+                if (!inventoryTable) return;
+
+                const stationId = $(this).val();
+                const stationSearch = stationId && stationId !== 'all' ? `^${stationId}$` : '';
+                inventoryTable.column(9).search(stationSearch, true, false).draw();
+            });
+            $('#clearDocumentsFilters').on('click', function () {
+                const stationFilter = document.querySelector('#documentsStationFilter');
+                if (stationFilter && stationFilter.choicesInstance) {
+                    stationFilter.choicesInstance.setChoiceByValue('');
+                }
+                const typeFilter = document.querySelector('#documentsTypeFilter');
+                if (typeFilter && typeFilter.choicesInstance) {
+                    typeFilter.choicesInstance.setChoiceByValue('all');
+                }
+                documentsFromDatePicker.clear();
+                documentsToDatePicker.clear();
+                applyLubricantsDocumentFilters();
+            });
+
             $('input[name="paymentType"]').on('change', function () {
                 const type = $(this).val();
                 $('#partialPaymentSection').toggle(type === 'partial');
@@ -738,6 +880,28 @@
             });
 
             $('#addPartialPayment').on('click', processPartialPayment);
+        }
+
+        function initDocumentsTypeFilter() {
+            const element = document.querySelector('#documentsTypeFilter');
+            if (!element) return;
+
+            if (element.choicesInstance) element.choicesInstance.destroy();
+            element.choicesInstance = new Choices(element, {
+                searchEnabled: false,
+                shouldSort: false,
+                itemSelectText: ''
+            });
+        }
+
+        function toggleInvoiceUploadField(docType) {
+            const isPurchase = docType === 'purchase';
+            $('#invoiceUploadField').toggleClass('d-none', !isPurchase);
+            $('#uploads').prop('disabled', !isPurchase);
+
+            if (!isPurchase) {
+                $('#uploads').val('');
+            }
         }
 
         async function validateSaleQuantities() {
@@ -844,8 +1008,71 @@
                     `/api/stations/${AUTH_USER_ID}`;
             $.ajax({
                 url: apiUrl, method: 'GET',
-                success: (resp) => populateDropdown('#station_id', resp, 'id', 'name'),
+                success: (resp) => {
+                    populateDropdown('#station_id', resp, 'id', 'name');
+                    populateDocumentsStationFilter(resp);
+                    populateInventoryStationFilter(resp);
+                },
                 error: () => showToast("Error loading stations", true)
+            });
+        }
+
+        function populateDocumentsStationFilter(stations) {
+            const element = document.querySelector('#documentsStationFilter');
+            if (!element) return;
+
+            const stationList = (Array.isArray(stations) ? stations : (stations?.data || []))
+                .filter(station => String(station.status) === '1');
+            if (element.choicesInstance) element.choicesInstance.destroy();
+            element.innerHTML = '<option value="">All Stations</option>';
+
+            stationList.forEach(station => {
+                const option = document.createElement('option');
+                option.value = station.id;
+                option.textContent = station.name;
+                element.appendChild(option);
+            });
+
+            element.choicesInstance = new Choices(element, {
+                searchEnabled: true,
+                removeItemButton: false,
+                shouldSort: false,
+                itemSelectText: ''
+            });
+        }
+
+        function populateInventoryStationFilter(stations) {
+            const stationList = (Array.isArray(stations) ? stations : (stations?.data || []))
+                .filter(station => String(station.status) === '1');
+            const element = document.querySelector('#inventoryStationFilter');
+            if (!element) return;
+
+            if (element.choicesInstance) element.choicesInstance.destroy();
+            element.innerHTML = '';
+
+            const allStationsOption = document.createElement('option');
+            allStationsOption.value = 'all';
+            allStationsOption.textContent = 'All Stations';
+            allStationsOption.selected = true;
+            element.appendChild(allStationsOption);
+
+            const addedStationIds = new Set();
+            stationList.forEach(station => {
+                const stationId = String(station.id);
+                if (addedStationIds.has(stationId)) return;
+                addedStationIds.add(stationId);
+
+                const option = document.createElement('option');
+                option.value = stationId;
+                option.textContent = station.name;
+                element.appendChild(option);
+            });
+
+            element.choicesInstance = new Choices(element, {
+                searchEnabled: true,
+                removeItemButton: false,
+                shouldSort: false,
+                itemSelectText: ''
             });
         }
 
@@ -905,26 +1132,51 @@
         }
 
         // Load Products
-        function loadLubricantsProducts() {
+        function loadLubricantsProducts(stationId = $('#station_id').val(), targetSelects = document.querySelectorAll('.product-select')) {
+            const selects = Array.from(targetSelects);
+            setLubricantsProductOptions(selects, []);
+
+            if (!stationId) return;
+
             $.ajax({
-                url: '/api/products/lubricants', method: 'GET',
-                success: (products) => {
-                    const productData = Array.isArray(products) ? products : (products?.data || []);
-                    document.querySelectorAll('.product-select').forEach(select => {
-                        while (select.options.length > 1) select.remove(1);
-                        productData.forEach(p => {
-                            const option = document.createElement('option');
-                            option.value = p.id;
-                            option.textContent = p.name;
-                            select.appendChild(option);
-                        });
-                        if (select.choicesInstance) select.choicesInstance.destroy();
-                        select.choicesInstance = new Choices(select, {
-                            searchEnabled: true, removeItemButton: false, placeholderValue: 'Select Product', shouldSort: false
-                        });
-                    });
+                url: '/api/lubes/inventory/by-station',
+                method: 'GET',
+                data: { stationId: stationId },
+                success: (inventory) => {
+                    if (String($('#station_id').val()) !== String(stationId)) return;
+
+                    const inventoryData = Array.isArray(inventory) ? inventory : (inventory?.data || []);
+                    const productData = inventoryData.map(item => ({
+                        id: item.product_id,
+                        name: item.product_name,
+                        price: item.avg_buying_price
+                    }));
+                    setLubricantsProductOptions(selects, productData);
                 },
-                error: () => showToast("Error loading products", true)
+                error: () => showToast("Error loading products from the selected station's inventory", true)
+            });
+        }
+
+        function setLubricantsProductOptions(selects, products) {
+            selects.forEach(select => {
+                if (!select) return;
+                if (select.choicesInstance) {
+                    select.choicesInstance.destroy();
+                    delete select.choicesInstance;
+                }
+
+                while (select.options.length > 1) select.remove(1);
+                products.forEach(product => {
+                    const option = document.createElement('option');
+                    option.value = product.id;
+                    option.textContent = product.name;
+                    option.dataset.price = product.price ?? '';
+                    select.appendChild(option);
+                });
+
+                select.choicesInstance = new Choices(select, {
+                    searchEnabled: true, removeItemButton: false, placeholderValue: 'Select Product', shouldSort: false
+                });
             });
         }
 
@@ -961,13 +1213,13 @@
             const newLine = document.createElement('div');
             newLine.className = 'product-line row g-3 align-items-end mb-3';
             newLine.innerHTML = `
-                    <div class="col-3"><select name="lines[${lineCounter}][product_id]" class="form-select product-select" required>
-                        <option value="">Select Product...</option></select></div>
-                    <div class="col-2"><input type="number" name="lines[${lineCounter}][qty]" class="form-control qty-input" required min="1" value="1"></div>
-                    <div class="col-2"><input type="number" name="lines[${lineCounter}][unit_price]" class="form-control price-input" required min="0" step="0.01" value="" placeholder="Enter price"></div>
-                    <div class="col-2"><input type="number" name="lines[${lineCounter}][tax_percent]" class="form-control tax-input" required min="0" max="100" step="0.01" value="0"></div>
-                    <div class="col-2"><input type="text" class="form-control total-display" readonly value="0.00"></div>
-                    <div class="col-1"><button type="button" class="btn btn-danger btn-sm remove-line"><i class="bi bi-trash"></i></button></div>`;
+                        <div class="col-3"><select name="lines[${lineCounter}][product_id]" class="form-select product-select" required>
+                            <option value="">Select Product...</option></select></div>
+                        <div class="col-2"><input type="number" name="lines[${lineCounter}][qty]" class="form-control qty-input" required min="1" value="1"></div>
+                        <div class="col-2"><input type="number" name="lines[${lineCounter}][unit_price]" class="form-control price-input" required min="0" step="0.01" value="" placeholder="Enter price"></div>
+                        <div class="col-2"><input type="number" name="lines[${lineCounter}][tax_percent]" class="form-control tax-input" required min="0" max="100" step="0.01" value="0"></div>
+                        <div class="col-2"><input type="text" class="form-control total-display" readonly value="0.00"></div>
+                        <div class="col-1"><button type="button" class="btn btn-danger btn-sm remove-line"><i class="bi bi-trash"></i></button></div>`;
             document.getElementById('productLines').appendChild(newLine);
             loadProductsForLine(newLine);
             const removeButtons = document.querySelectorAll('.remove-line');
@@ -978,23 +1230,7 @@
 
         function loadProductsForLine(lineElement) {
             const select = lineElement.querySelector('.product-select');
-            $.ajax({
-                url: '/api/products/lubricants', method: 'GET',
-                success: (products) => {
-                    const productData = Array.isArray(products) ? products : (products?.data || []);
-                    while (select.options.length > 1) select.remove(1);
-                    productData.forEach(p => {
-                        const option = document.createElement('option');
-                        option.value = p.id;
-                        option.textContent = p.name;
-                        select.appendChild(option);
-                    });
-                    if (select.choicesInstance) select.choicesInstance.destroy();
-                    select.choicesInstance = new Choices(select, {
-                        searchEnabled: true, removeItemButton: false, placeholderValue: 'Select Product', shouldSort: false
-                    });
-                }
-            });
+            loadLubricantsProducts($('#station_id').val(), [select]);
         }
 
         function addLineEventListeners(line) {
@@ -1013,6 +1249,7 @@
 
             productSelect.addEventListener('change', function () {
                 if ($("input[name='doc_type']:checked").val() === 'sale') {
+                    fillSalePriceFromProduct(line);
                     validateSingleSaleQuantity(line);
                 }
                 calculateLineTotal(line);
@@ -1032,6 +1269,15 @@
             });
 
             calculateLineTotal(line);
+        }
+
+        function fillSalePriceFromProduct(line) {
+            const productSelect = line.querySelector('.product-select');
+            const price = productSelect.selectedOptions[0]?.dataset.price;
+            if (price !== undefined && price !== '' && Number.isFinite(Number(price))) {
+                line.querySelector('.price-input').value = Number(price).toFixed(2);
+                calculateLineTotal(line);
+            }
         }
 
         function validateSingleSaleQuantity(line) {
@@ -1180,27 +1426,11 @@
             if (!valid) return;
 
             const formData = new FormData(document.getElementById('documentForm'));
-            const jsonData = {
-                station_id: parseInt(formData.get('station_id')),
-                shift_id: parseInt(shiftId),
-                doc_type: docType,
-                account_id: parseInt(formData.get('account_id')),
-                invoice_no: formData.get('invoice_no'),
-                date: formData.get('date'),
-                payment_status: formData.get('payment_status'),
-                remarks: formData.get('remarks') || '',
-                created_by: AUTH_USER_ID,
-                lines: []
-            };
-
-            lineElements.forEach((line, index) => {
-                jsonData.lines.push({
-                    product_id: parseInt(line.querySelector('.product-select').value),
-                    qty: parseFloat(line.querySelector('.qty-input').value),
-                    unit_price: parseFloat(line.querySelector('.price-input').value),
-                    tax_percent: parseFloat(line.querySelector('.tax-input').value)
-                });
-            });
+            formData.set('station_id', stationId);
+            formData.set('shift_id', shiftId);
+            formData.set('doc_type', docType);
+            formData.set('account_id', $('#account_id').val());
+            formData.set('created_by', AUTH_USER_ID);
 
             isSubmitting = true;
 
@@ -1211,8 +1441,9 @@
             $.ajax({
                 url: '/api/lubes',
                 method: 'POST',
-                contentType: 'application/json',
-                data: JSON.stringify(jsonData),
+                data: formData,
+                processData: false,
+                contentType: false,
                 success: (response) => {
                     showToast("✅ " + response.message);
                     resetDocumentForm(false);
@@ -1239,6 +1470,7 @@
 
         function resetDocumentForm(showMessage = true, keepStationAndProducts = false) {
             document.getElementById('documentForm').reset();
+            toggleInvoiceUploadField($("input[name='doc_type']:checked").val());
 
             if ($('#station_id')[0]?.choicesInstance) $('#station_id')[0].choicesInstance.destroy();
             if ($('#shift_id')[0]?.choicesInstance) $('#shift_id')[0].choicesInstance.destroy();
@@ -1258,14 +1490,14 @@
 
             const productLines = document.getElementById('productLines');
             productLines.innerHTML = `
-            <div class="product-line row g-3 align-items-end mb-3">
-                <div class="col-3"><select name="lines[0][product_id]" class="form-select product-select" required><option value="">Select Product...</option></select></div>
-                <div class="col-2"><input type="number" name="lines[0][qty]" class="form-control qty-input" required min="1" value="1"></div>
-                <div class="col-2"><input type="number" name="lines[0][unit_price]" class="form-control price-input" required min="0" step="0.01" value="" placeholder="Enter price"></div>
-                <div class="col-2"><input type="number" name="lines[0][tax_percent]" class="form-control tax-input" required min="0" max="100" step="0.01" value="0"></div>
-                <div class="col-2"><input type="text" class="form-control total-display" readonly value="0.00"></div>
-                <div class="col-1"><button type="button" class="btn btn-danger btn-sm remove-line" disabled><i class="bi bi-trash"></i></button></div>
-            </div>`;
+                <div class="product-line row g-3 align-items-end mb-3">
+                    <div class="col-3"><select name="lines[0][product_id]" class="form-select product-select" required><option value="">Select Product...</option></select></div>
+                    <div class="col-2"><input type="number" name="lines[0][qty]" class="form-control qty-input" required min="1" value="1"></div>
+                    <div class="col-2"><input type="number" name="lines[0][unit_price]" class="form-control price-input" required min="0" step="0.01" value="" placeholder="Enter price"></div>
+                    <div class="col-2"><input type="number" name="lines[0][tax_percent]" class="form-control tax-input" required min="0" max="100" step="0.01" value="0"></div>
+                    <div class="col-2"><input type="text" class="form-control total-display" readonly value="0.00"></div>
+                    <div class="col-1"><button type="button" class="btn btn-danger btn-sm remove-line" disabled><i class="bi bi-trash"></i></button></div>
+                </div>`;
 
             lineCounter = 1;
             addLineEventListeners(document.querySelector('.product-line'));
@@ -1284,13 +1516,37 @@
                         '/api/lubes';
             table = $('#lubesTable').DataTable({
                 paging: true, searching: true, info: true, lengthChange: true, ordering: true,
+                pageLength: 10,
+                lengthMenu: [[10, 25, 50, 100], [10, 25, 50, 100]],
+                order: [[10, 'desc']],
                 ajax: { url: apiUrl, dataSrc: '' },
                 columns: [
                     { data: null, render: (data, type, row, meta) => meta.row + 1 },
                     { data: "station_name" },
                     { data: "shift_id", render: data => data ? `Shift #${data}` : 'N/A' },
                     { data: "doc_type", render: data => data === 'purchase' ? '<span class="badge bg-primary">Purchase</span>' : '<span class="badge bg-success">Sale</span>' },
-                    { data: "invoice_no", render: function (data) { return data ? data : 'N/A'; } },
+                    {
+                        data: "invoice_no",
+                        render: function (data, type, row) {
+                            if (type !== 'display') return data || '';
+
+                            const container = $('<div>').text(data || 'N/A');
+                            if (row.uploads) {
+                                const uploadPath = String(row.uploads).replace(/^\/+/, '');
+                                const invoiceLink = $('<a>')
+                                    .attr({
+                                        href: `${ASSET_BASE_URL}${uploadPath}`,
+                                        target: '_blank',
+                                        rel: 'noopener noreferrer'
+                                    })
+                                    .addClass('btn btn-sm btn-outline-primary mt-1')
+                                    .text('View Invoice');
+                                container.append($('<br>')).append(invoiceLink);
+                            }
+
+                            return container.html();
+                        }
+                    },
                     { data: "date", render: data => new Date(data).toLocaleDateString() },
                     { data: "total_amount", render: data => `Rs. ${parseFloat(data || 0).toFixed(2)}` },
                     {
@@ -1311,9 +1567,35 @@
                             actions += `<button class="btn btn-sm btn-danger ms-1" onclick="deleteLubricantsDocument(${row.id})" title="Delete"><i class="bi bi-trash"></i></button>`;
                             return `<div class="btn-group">${actions}</div>`;
                         }, className: "text-center"
-                    }
+                    },
+                    { data: "id", visible: false, searchable: false }
                 ]
             });
+
+            if (!lubricantsDocumentFilterRegistered) {
+                $.fn.dataTable.ext.search.push(function (settings, rowData, dataIndex, documentData) {
+                    if (settings.nTable.id !== 'lubesTable') return true;
+
+                    const row = documentData || table.row(dataIndex).data();
+                    const selectedStation = $('#documentsStationFilter').val();
+                    const selectedType = $('#documentsTypeFilter').val();
+                    const fromDate = $('#documentsFromDate').val();
+                    const toDate = $('#documentsToDate').val();
+                    const rowDate = String(row?.date || '').slice(0, 10);
+
+                    if (selectedStation && String(row?.station_id) !== String(selectedStation)) return false;
+                    if (selectedType && selectedType !== 'all' && row?.doc_type !== selectedType) return false;
+                    if (fromDate && (!rowDate || rowDate < fromDate)) return false;
+                    if (toDate && (!rowDate || rowDate > toDate)) return false;
+
+                    return true;
+                });
+                lubricantsDocumentFilterRegistered = true;
+            }
+        }
+
+        function applyLubricantsDocumentFilters() {
+            if (table) table.draw();
         }
 
         // Inventory Table Function
@@ -1376,7 +1658,8 @@
                             if (stock < 50) return '<span class="badge bg-warning text-dark px-3 py-2">Low Stock</span>';
                             return '<span class="badge bg-success px-3 py-2">In Stock</span>';
                         }
-                    }
+                    },
+                    { data: 'station_id', visible: false }
                 ],
                 order: [[0, 'asc'], [1, 'asc']],
                 pageLength: 25,
@@ -1444,72 +1727,72 @@
 
         function updatePaymentSummary(totalAmount, totalPaid, remaining) {
             const summaryHTML = `
-                                                                    <div class="alert ${remaining <= 0 ? 'alert-success' : remaining < totalAmount ? 'alert-warning' : 'alert-danger'}">
-                                                                        <div class="row">
-                                                                            <div class="col-4"><strong>Total Amount:</strong><br><span class="fs-5">Rs. ${totalAmount.toFixed(2)}</span></div>
-                                                                            <div class="col-4"><strong>Total Paid:</strong><br><span class="fs-5">Rs. ${totalPaid.toFixed(2)}</span></div>
-                                                                            <div class="col-4"><strong>Remaining:</strong><br><span class="fs-5 fw-bold">Rs. ${remaining.toFixed(2)}</span></div>
-                                                                        </div>
-                                                                        <hr class="my-2">
-                                                                        <div class="d-flex justify-content-between align-items-center">
-                                                                            <small class="text-muted">Payment Status: <span class="badge ${remaining <= 0 ? 'bg-success' : remaining < totalAmount ? 'bg-warning' : 'bg-danger'}">${remaining <= 0 ? 'Fully Paid' : remaining < totalAmount ? 'Partially Paid' : 'Not Paid'}</span></small>
-                                                                            ${remaining > 0 ? `<small class="text-muted">You can pay up to Rs. ${remaining.toFixed(2)}</small>` : ''}
-                                                                        </div>
-                                                                    </div>`;
+                                                                        <div class="alert ${remaining <= 0 ? 'alert-success' : remaining < totalAmount ? 'alert-warning' : 'alert-danger'}">
+                                                                            <div class="row">
+                                                                                <div class="col-4"><strong>Total Amount:</strong><br><span class="fs-5">Rs. ${totalAmount.toFixed(2)}</span></div>
+                                                                                <div class="col-4"><strong>Total Paid:</strong><br><span class="fs-5">Rs. ${totalPaid.toFixed(2)}</span></div>
+                                                                                <div class="col-4"><strong>Remaining:</strong><br><span class="fs-5 fw-bold">Rs. ${remaining.toFixed(2)}</span></div>
+                                                                            </div>
+                                                                            <hr class="my-2">
+                                                                            <div class="d-flex justify-content-between align-items-center">
+                                                                                <small class="text-muted">Payment Status: <span class="badge ${remaining <= 0 ? 'bg-success' : remaining < totalAmount ? 'bg-warning' : 'bg-danger'}">${remaining <= 0 ? 'Fully Paid' : remaining < totalAmount ? 'Partially Paid' : 'Not Paid'}</span></small>
+                                                                                ${remaining > 0 ? `<small class="text-muted">You can pay up to Rs. ${remaining.toFixed(2)}</small>` : ''}
+                                                                            </div>
+                                                                        </div>`;
             $('#paymentSummary').html(summaryHTML);
         }
 
-function loadShiftsForPaymentModal(stationId) {
-    if (!stationId) return;
-    $.ajax({
-        url: `/api/stations/${stationId}/open-shifts`,
-        method: 'GET',
-        success: (resp) => {
-            const shifts = resp?.data || [];
-            const element = document.querySelector('#paymentShift');
+        function loadShiftsForPaymentModal(stationId) {
+            if (!stationId) return;
+            $.ajax({
+                url: `/api/stations/${stationId}/open-shifts`,
+                method: 'GET',
+                success: (resp) => {
+                    const shifts = resp?.data || [];
+                    const element = document.querySelector('#paymentShift');
 
-            // ✅ Choices instance destroy karo PEHLE
-            if (element.choicesInstance) {
-                element.choicesInstance.destroy();
-            }
+                    // ✅ Choices instance destroy karo PEHLE
+                    if (element.choicesInstance) {
+                        element.choicesInstance.destroy();
+                    }
 
-            // ✅ Dropdown reset
-            element.innerHTML = '<option value="">Select Shift...</option>';
+                    // ✅ Dropdown reset
+                    element.innerHTML = '<option value="">Select Shift...</option>';
 
-            // ✅ Choices dobara banao
-            element.choicesInstance = new Choices(element, {
-                searchEnabled: true,
-                removeItemButton: false,
-                placeholderValue: 'Select Shift',
-                shouldSort: false
-            });
+                    // ✅ Choices dobara banao
+                    element.choicesInstance = new Choices(element, {
+                        searchEnabled: true,
+                        removeItemButton: false,
+                        placeholderValue: 'Select Shift',
+                        shouldSort: false
+                    });
 
-            if (shifts.length) {
-                const choices = shifts.map(s => ({
-                    value: s.id.toString(),
-                    label: `Shift #${s.shift_no} (${s.start_time})`
-                }));
-                element.choicesInstance.setChoices(choices, 'value', 'label', true);
-            } else {
-                element.choicesInstance.setChoices(
-                    [{ value: '', label: 'No open shifts found', disabled: true }],
-                    'value', 'label', true
-                );
-            }
-        },
-        error: () => {
-            const element = document.querySelector('#paymentShift');
-            if (element.choicesInstance) element.choicesInstance.destroy();
-            element.innerHTML = '<option value="">Error loading shifts</option>';
-            element.choicesInstance = new Choices(element, {
-                searchEnabled: true,
-                removeItemButton: false,
-                placeholderValue: 'Select Shift',
-                shouldSort: false
+                    if (shifts.length) {
+                        const choices = shifts.map(s => ({
+                            value: s.id.toString(),
+                            label: `Shift #${s.shift_no} (${s.start_time})`
+                        }));
+                        element.choicesInstance.setChoices(choices, 'value', 'label', true);
+                    } else {
+                        element.choicesInstance.setChoices(
+                            [{ value: '', label: 'No open shifts found', disabled: true }],
+                            'value', 'label', true
+                        );
+                    }
+                },
+                error: () => {
+                    const element = document.querySelector('#paymentShift');
+                    if (element.choicesInstance) element.choicesInstance.destroy();
+                    element.innerHTML = '<option value="">Error loading shifts</option>';
+                    element.choicesInstance = new Choices(element, {
+                        searchEnabled: true,
+                        removeItemButton: false,
+                        placeholderValue: 'Select Shift',
+                        shouldSort: false
+                    });
+                }
             });
         }
-    });
-}
 
         function loadBankAccountsForPaymentModal(stationId) {
             if (!stationId) return;
@@ -1551,13 +1834,13 @@ function loadShiftsForPaymentModal(stationId) {
                     if (payments.length) {
                         payments.forEach(p => {
                             html += `<tr>
-                                                                                    <td>${new Date(p.date).toLocaleDateString()}</td>
-                                                                                    <td><span class="badge ${p.type === 'debit' ? 'bg-danger' : 'bg-success'}">${p.type === 'debit' ? 'Debit' : 'Credit'}</span></td>
-                                                                                    <td><span class="badge ${p.method === 'bank' ? 'bg-info' : 'bg-secondary'}">${p.method === 'bank' ? 'Bank' : 'Cash'}</span></td>
-                                                                                    <td class="${p.type === 'debit' ? 'text-danger' : 'text-success'}">Rs. ${parseFloat(p.ammount).toFixed(2)}</td>
-                                                                                    <td>${p.shift_no || 'N/A'}</td>
-                                                                                    <td>${p.account_name || 'N/A'}</td>
-                                                                                </tr>`;
+                                                                                        <td>${new Date(p.date).toLocaleDateString()}</td>
+                                                                                        <td><span class="badge ${p.type === 'debit' ? 'bg-danger' : 'bg-success'}">${p.type === 'debit' ? 'Debit' : 'Credit'}</span></td>
+                                                                                        <td><span class="badge ${p.method === 'bank' ? 'bg-info' : 'bg-secondary'}">${p.method === 'bank' ? 'Bank' : 'Cash'}</span></td>
+                                                                                        <td class="${p.type === 'debit' ? 'text-danger' : 'text-success'}">Rs. ${parseFloat(p.ammount).toFixed(2)}</td>
+                                                                                        <td>${p.shift_no || 'N/A'}</td>
+                                                                                        <td>${p.account_name || 'N/A'}</td>
+                                                                                    </tr>`;
                         });
                     } else {
                         html = `<tr><td colspan="6" class="text-center">No payment history found</td></tr>`;
@@ -1603,7 +1886,7 @@ function loadShiftsForPaymentModal(stationId) {
 
             const data = { shift_id: shiftId, payment_amount: paymentAmount, payment_method: paymentMethod, payment_date: paymentDate, account_id: accountId, type: type };
 
-            
+
             $.ajax({
                 url: `${API_BASE}/lubes/${lubeId}/partial-payment`, method: 'POST', contentType: 'application/json', data: JSON.stringify(data),
                 success: function (response) {
@@ -1662,6 +1945,7 @@ function loadShiftsForPaymentModal(stationId) {
                 }, 300);
             }
             $(`input[name="doc_type"][value="${doc.doc_type}"]`).prop('checked', true).prop('disabled', true);
+            toggleInvoiceUploadField(doc.doc_type);
             $(`input[name="account_type"][value="${doc.account_type}"]`).prop('checked', true).prop('disabled', true);
             populateDropdown('#account_id', [{ id: doc.account_id, name: doc.account_name }], 'id', 'name', doc.account_id);
             $('#invoice_no').val(doc.invoice_no);
@@ -1671,14 +1955,14 @@ function loadShiftsForPaymentModal(stationId) {
             $('#productLines').empty();
             lines.forEach((line) => {
                 $('#productLines').append(`
-                                                                            <div class="product-line row g-3 align-items-end mb-3">
-                                                                                <div class="col-3"><input type="text" class="form-control" value="${line.product_name}" readonly></div>
-                                                                                <div class="col-2"><input type="number" class="form-control" value="${line.qty}" readonly></div>
-                                                                                <div class="col-2"><input type="number" class="form-control" value="${line.unit_price}" readonly></div>
-                                                                                <div class="col-2"><input type="number" class="form-control" value="${line.tax_percent}" readonly></div>
-                                                                                <div class="col-2"><input type="text" class="form-control" value="${(parseFloat(line.qty) * parseFloat(line.unit_price) * (1 + parseFloat(line.tax_percent) / 100)).toFixed(2)}" readonly></div>
-                                                                                <div class="col-1"><button type="button" class="btn btn-danger btn-sm remove-line" style="display: none;"><i class="bi bi-trash"></i></button></div>
-                                                                            </div>`);
+                                                                                <div class="product-line row g-3 align-items-end mb-3">
+                                                                                    <div class="col-3"><input type="text" class="form-control" value="${line.product_name}" readonly></div>
+                                                                                    <div class="col-2"><input type="number" class="form-control" value="${line.qty}" readonly></div>
+                                                                                    <div class="col-2"><input type="number" class="form-control" value="${line.unit_price}" readonly></div>
+                                                                                    <div class="col-2"><input type="number" class="form-control" value="${line.tax_percent}" readonly></div>
+                                                                                    <div class="col-2"><input type="text" class="form-control" value="${(parseFloat(line.qty) * parseFloat(line.unit_price) * (1 + parseFloat(line.tax_percent) / 100)).toFixed(2)}" readonly></div>
+                                                                                    <div class="col-1"><button type="button" class="btn btn-danger btn-sm remove-line" style="display: none;"><i class="bi bi-trash"></i></button></div>
+                                                                                </div>`);
             });
             let subtotal = 0, taxTotal = 0;
             lines.forEach(line => {

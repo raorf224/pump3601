@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
 
 class LubeController extends Controller
 {
@@ -25,6 +26,7 @@ class LubeController extends Controller
                 'd.shift_id',
                 'd.doc_type',
                 'd.invoice_no',
+                'd.uploads',
                 'd.date',
                 'd.payment_status',
                 'd.payment_method',
@@ -196,7 +198,8 @@ class LubeController extends Controller
             'shift_id' => 'required|integer',
             'doc_type' => 'required|in:purchase,sale',
             'account_id' => 'nullable|integer',
-            'invoice_no' => 'nullable|string',
+            'invoice_no' => 'nullable|string|max:100',
+            'uploads' => 'nullable|image|mimes:jpg,jpeg,png,webp|max:5120',
             'date' => 'required|date',
             'payment_status' => 'required|in:paid,not_paid,partial',
             'remarks' => 'nullable|string',
@@ -213,7 +216,20 @@ class LubeController extends Controller
         }
 
         DB::beginTransaction();
+        $uploadedPath = null;
         try {
+            if ($req->hasFile('uploads')) {
+                $uploadDirectory = public_path('uploads');
+                if (!is_dir($uploadDirectory) && !mkdir($uploadDirectory, 0755, true) && !is_dir($uploadDirectory)) {
+                    throw new \RuntimeException('Unable to create the public uploads directory.');
+                }
+
+                $upload = $req->file('uploads');
+                $fileName = 'lube-invoice-' . Str::uuid() . '.' . $upload->extension();
+                $upload->move($uploadDirectory, $fileName);
+                $uploadedPath = 'uploads/' . $fileName;
+            }
+
             $doc_id = DB::table('lube_documents')->insertGetId([
                 'station_id' => $req->station_id,
                 'shift_id' => $req->shift_id,
@@ -222,6 +238,7 @@ class LubeController extends Controller
                 'invoice_no' => $req->invoice_no,
                 'date' => $req->date,
                 'payment_status' => $req->payment_status,
+                'uploads' => $uploadedPath,
                 'remarks' => $req->remarks,
                 'created_by' => $req->created_by,
                 'created_at' => now(),
@@ -252,11 +269,45 @@ class LubeController extends Controller
                 $this->updateInventoryAfterSale($doc_id);
             }
 
+            if ($req->payment_status === 'paid') {
+                $totalAmount = (float) DB::table('lube_lines')
+                    ->where('document_id', $doc_id)
+                    ->selectRaw('COALESCE(SUM(line_amount + tax_amount), 0) AS total_amount')
+                    ->value('total_amount');
+
+                DB::table('ammount_paid')->insert([
+                    'lube_id' => $doc_id,
+                    'account_id' => null,
+                    'shift_id' => $req->shift_id,
+                    'type' => 'debit',
+                    'method' => 'cash',
+                    'ammount' => $totalAmount,
+                    'date' => $req->date,
+                    'total_ammount' => $totalAmount,
+                    'created_at' => now(),
+                ]);
+            }
+
             DB::commit();
             return response()->json(['message' => 'Created', 'id' => $doc_id], 201);
 
         } catch (\Exception $e) {
             DB::rollBack();
+            if ($uploadedPath !== null) {
+                $absolutePath = public_path($uploadedPath);
+                if (is_file($absolutePath) && !unlink($absolutePath)) {
+                    Log::warning('Failed to remove lube invoice upload after document save failed.', [
+                        'path' => $uploadedPath,
+                    ]);
+                }
+            }
+            if ($e instanceof \Illuminate\Validation\ValidationException) {
+                return response()->json([
+                    'message' => $e->getMessage(),
+                    'errors' => $e->errors(),
+                ], 422);
+            }
+
             Log::error('Failed to create lube document: ' . $e->getMessage());
             return response()->json(['error' => 'Failed to create document: ' . $e->getMessage()], 500);
         }
@@ -1026,6 +1077,14 @@ class LubeController extends Controller
                 'created_at' => now()
             ]);
 
+            $this->createLubricantLayer(
+                $request->station_id,
+                $request->product_id,
+                $request->quantity,
+                $request->buying_price,
+                $request->date
+            );
+
             DB::commit();
 
             return response()->json([
@@ -1054,88 +1113,88 @@ class LubeController extends Controller
      */
     private function updateInventoryAfterPurchase($documentId)
     {
-        try {
-            $document = DB::table('lube_documents')->where('id', $documentId)->first();
-            if (!$document || $document->doc_type !== 'purchase') {
-                return;
-            }
+        $document = DB::table('lube_documents')->where('id', $documentId)->first();
+        if (!$document || $document->doc_type !== 'purchase') {
+            return;
+        }
 
-            $lines = DB::table('lube_lines')
-                ->where('document_id', $documentId)
-                ->get();
+        $lines = DB::table('lube_lines')
+            ->where('document_id', $documentId)
+            ->get();
 
-            foreach ($lines as $line) {
-                // Check if inventory exists
-                $existing = DB::table('lube_inventory')
-                    ->where('station_id', $document->station_id)
-                    ->where('product_id', $line->product_id)
-                    ->first();
+        foreach ($lines as $line) {
+            $existing = DB::table('lube_inventory')
+                ->where('station_id', $document->station_id)
+                ->where('product_id', $line->product_id)
+                ->lockForUpdate()
+                ->first();
 
-                $oldQuantity = 0;
-                $oldPrice = 0;
-                $newQuantity = 0;
-                $newPrice = 0;
-                $inventoryId = null;
+            $oldQuantity = 0;
+            $oldPrice = 0;
+            $newQuantity = 0;
+            $newPrice = 0;
+            $inventoryId = null;
 
-                if ($existing) {
-                    $oldQuantity = $existing->quantity;
-                    $oldPrice = $existing->avg_buying_price;
+            if ($existing) {
+                $oldQuantity = $existing->quantity;
+                $oldPrice = $existing->avg_buying_price;
 
-                    // ✅ FIX: NO AVERAGE - Sirf quantity add karo, price update mat karo
-                    // Price wohi rahegi jo user ne input ki hai
-                    $newQuantity = $existing->quantity + $line->qty;
-                    $newPrice = $line->unit_price;  // ✅ USER JO PRICE DALEGA WOHI RAKHO
+                $newQuantity = $existing->quantity + $line->qty;
+                $newPrice = $line->unit_price;
 
-                    DB::table('lube_inventory')
-                        ->where('id', $existing->id)
-                        ->update([
-                            'quantity' => $newQuantity,
-                            'avg_buying_price' => $line->unit_price,  // ✅ USER PRICE
-                            'total_purchased' => $existing->total_purchased + $line->qty,
-                            'last_updated' => $document->date,
-                            'updated_at' => now()
-                        ]);
-
-                    $inventoryId = $existing->id;
-                } else {
-                    // New product inventory
-                    $newQuantity = $line->qty;
-                    $newPrice = $line->unit_price;
-
-                    $inventoryId = DB::table('lube_inventory')->insertGetId([
-                        'station_id' => $document->station_id,
-                        'product_id' => $line->product_id,
-                        'quantity' => $line->qty,
-                        'avg_buying_price' => $line->unit_price,  // ✅ USER PRICE
-                        'total_purchased' => $line->qty,
-                        'total_sold' => 0,
+                DB::table('lube_inventory')
+                    ->where('id', $existing->id)
+                    ->update([
+                        'quantity' => $newQuantity,
+                        'avg_buying_price' => $line->unit_price,
+                        'total_purchased' => $existing->total_purchased + $line->qty,
                         'last_updated' => $document->date,
-                        'created_by' => $document->created_by,
-                        'stationrow_id' => $document->station_id,
-                        'created_at' => now(),
                         'updated_at' => now()
                     ]);
-                }
 
-                // Insert log
-                DB::table('lube_inventory_logs')->insert([
-                    'inventory_id' => $inventoryId,
+                $inventoryId = $existing->id;
+            } else {
+                $newQuantity = $line->qty;
+                $newPrice = $line->unit_price;
+
+                $inventoryId = DB::table('lube_inventory')->insertGetId([
                     'station_id' => $document->station_id,
                     'product_id' => $line->product_id,
-                    'change_type' => 'purchase',
-                    'old_quantity' => $oldQuantity,
-                    'new_quantity' => $newQuantity,
-                    'old_price' => $oldPrice,
-                    'new_price' => $newPrice,
-                    'quantity_changed' => $line->qty,
-                    'document_id' => $documentId,
+                    'quantity' => $line->qty,
+                    'avg_buying_price' => $line->unit_price,
+                    'total_purchased' => $line->qty,
+                    'total_sold' => 0,
+                    'last_updated' => $document->date,
                     'created_by' => $document->created_by,
-                    'created_at' => now()
+                    'stationrow_id' => $document->station_id,
+                    'created_at' => now(),
+                    'updated_at' => now()
                 ]);
             }
 
-        } catch (\Exception $e) {
-            Log::error('Failed to update inventory after purchase: ' . $e->getMessage());
+            DB::table('lube_inventory_logs')->insert([
+                'inventory_id' => $inventoryId,
+                'station_id' => $document->station_id,
+                'product_id' => $line->product_id,
+                'change_type' => 'purchase',
+                'old_quantity' => $oldQuantity,
+                'new_quantity' => $newQuantity,
+                'old_price' => $oldPrice,
+                'new_price' => $newPrice,
+                'quantity_changed' => $line->qty,
+                'document_id' => $documentId,
+                'created_by' => $document->created_by,
+                'created_at' => now()
+            ]);
+
+            $this->createLubricantLayer(
+                $document->station_id,
+                $line->product_id,
+                $line->qty,
+                $line->unit_price,
+                $document->date,
+                $line->id
+            );
         }
     }
 
@@ -1145,56 +1204,112 @@ class LubeController extends Controller
      */
     private function updateInventoryAfterSale($documentId)
     {
-        try {
-            $document = DB::table('lube_documents')->where('id', $documentId)->first();
-            if (!$document || $document->doc_type !== 'sale') {
-                return;
-            }
+        $document = DB::table('lube_documents')->where('id', $documentId)->first();
+        if (!$document || $document->doc_type !== 'sale') {
+            return;
+        }
 
-            $lines = DB::table('lube_lines')
-                ->where('document_id', $documentId)
+        $lines = DB::table('lube_lines')
+            ->where('document_id', $documentId)
+            ->orderBy('product_id')
+            ->orderBy('id')
+            ->get();
+
+        foreach ($lines as $line) {
+            $existing = DB::table('lube_inventory')
+                ->where('station_id', $document->station_id)
+                ->where('product_id', $line->product_id)
+                ->lockForUpdate()
+                ->first();
+
+            $layers = DB::table('lubricant_layer')
+                ->where('station_id', $document->station_id)
+                ->where('product_id', $line->product_id)
+                ->where('remaining_qty', '>', 0)
+                ->orderBy('purchase_date')
+                ->orderBy('id')
+                ->lockForUpdate()
                 ->get();
 
-            foreach ($lines as $line) {
-                $existing = DB::table('lube_inventory')
-                    ->where('station_id', $document->station_id)
-                    ->where('product_id', $line->product_id)
-                    ->first();
-
-                if ($existing) {
-                    $oldQuantity = $existing->quantity;
-                    $newQuantity = $existing->quantity - $line->qty;
-
-                    DB::table('lube_inventory')
-                        ->where('id', $existing->id)
-                        ->update([
-                            'quantity' => $newQuantity,
-                            'total_sold' => $existing->total_sold + $line->qty,
-                            'last_updated' => $document->date,
-                            'updated_at' => now()
-                        ]);
-
-                    // Insert log
-                    DB::table('lube_inventory_logs')->insert([
-                        'inventory_id' => $existing->id,
-                        'station_id' => $document->station_id,
-                        'product_id' => $line->product_id,
-                        'change_type' => 'sale',
-                        'old_quantity' => $oldQuantity,
-                        'new_quantity' => $newQuantity,
-                        'old_price' => $existing->avg_buying_price,
-                        'new_price' => $existing->avg_buying_price,
-                        'quantity_changed' => $line->qty,
-                        'document_id' => $documentId,
-                        'created_by' => $document->created_by,
-                        'created_at' => now()
-                    ]);
-                }
+            $availableLayerQuantity = (float) $layers->sum('remaining_qty');
+            if (
+                !$existing
+                || (float) $existing->quantity < (float) $line->qty
+                || $availableLayerQuantity < (float) $line->qty
+            ) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'lines' => ["Insufficient FIFO stock for product {$line->product_id}."],
+                ]);
             }
 
-        } catch (\Exception $e) {
-            Log::error('Failed to update inventory after sale: ' . $e->getMessage());
+            $quantityToConsume = (float) $line->qty;
+            foreach ($layers as $layer) {
+                if ($quantityToConsume <= 0) {
+                    break;
+                }
+
+                $consumedQuantity = min($quantityToConsume, (float) $layer->remaining_qty);
+                DB::table('lubricant_layer')
+                    ->where('id', $layer->id)
+                    ->update([
+                        'remaining_qty' => (float) $layer->remaining_qty - $consumedQuantity,
+                        'updated_at' => now(),
+                    ]);
+
+                DB::table('lubricant_sales_layer')->insert([
+                    'lubricant_layer_id' => $layer->id,
+                    'lube_line_id' => $line->id,
+                    'qty' => $consumedQuantity,
+                    'ammount' => round($consumedQuantity * (float) $layer->buying_price, 2),
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+
+                $quantityToConsume -= $consumedQuantity;
+            }
+
+            $oldQuantity = $existing->quantity;
+            $newQuantity = (float) $existing->quantity - (float) $line->qty;
+
+            DB::table('lube_inventory')
+                ->where('id', $existing->id)
+                ->update([
+                    'quantity' => $newQuantity,
+                    'total_sold' => $existing->total_sold + $line->qty,
+                    'last_updated' => $document->date,
+                    'updated_at' => now()
+                ]);
+
+            DB::table('lube_inventory_logs')->insert([
+                'inventory_id' => $existing->id,
+                'station_id' => $document->station_id,
+                'product_id' => $line->product_id,
+                'change_type' => 'sale',
+                'old_quantity' => $oldQuantity,
+                'new_quantity' => $newQuantity,
+                'old_price' => $existing->avg_buying_price,
+                'new_price' => $existing->avg_buying_price,
+                'quantity_changed' => $line->qty,
+                'document_id' => $documentId,
+                'created_by' => $document->created_by,
+                'created_at' => now()
+            ]);
         }
+    }
+
+    private function createLubricantLayer($stationId, $productId, $quantity, $buyingPrice, $purchaseDate, $purchaseLineId = null): void
+    {
+        DB::table('lubricant_layer')->insert([
+            'station_id' => $stationId,
+            'product_id' => $productId,
+            'buying_price' => $buyingPrice,
+            'qty' => $quantity,
+            'remaining_qty' => $quantity,
+            'purchase_date' => $purchaseDate,
+            'purchase_line_id' => $purchaseLineId,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
     }
 
 
